@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Home, Users, Layers, BarChart3, Wallet, PiggyBank, FileText, Lock, LogOut,
   Search, Download, Printer, Plus, Pencil, Trash2, Camera, AlertTriangle,
-  Check, X, ArrowUpDown, GraduationCap, Menu as MenuIcon, Award, BookOpen, ListOrdered, Package, Trophy, Eye, EyeOff, ClipboardCheck, Mic,
+  Check, X, ArrowUpDown, GraduationCap, Menu as MenuIcon, Award, BookOpen, ListOrdered, Package, Trophy, Eye, EyeOff, ClipboardCheck, Mic, ChevronDown,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 
@@ -146,6 +146,20 @@ const initMateriels = () => ([
 function Card({ children, style, className }) {
   return <div className={className} style={{ background: C.paperCard, border: `1px solid ${C.line}`, borderRadius: 12, padding: 16, marginBottom: 14, ...style }}>{children}</div>;
 }
+/* Bloc à titre cliquable : replié par défaut, un clic sur le titre l'ouvre ou le referme. */
+function Pliable({ titre, children, style, className, defaut = false }) {
+  const [ouvert, setOuvert] = useState(defaut);
+  return (
+    <Card className={className} style={style}>
+      <button type="button" aria-expanded={ouvert} onClick={() => setOuvert(o => !o)}
+        style={{ display: "flex", width: "100%", alignItems: "center", justifyContent: "space-between", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontWeight: 700, fontSize: 13, color: C.text, textAlign: "left" }}>
+        <span>{titre}</span>
+        <ChevronDown size={16} style={{ flexShrink: 0, transition: "transform .2s", transform: ouvert ? "rotate(180deg)" : "none", color: C.textSoft }} />
+      </button>
+      {ouvert && <div style={{ marginTop: 10 }}>{children}</div>}
+    </Card>
+  );
+}
 function Input(props) {
   return <input {...props} style={{ padding: "8px 10px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 13, fontFamily: "'Public Sans',sans-serif", ...(props.style || {}) }} />;
 }
@@ -207,6 +221,22 @@ function parseCSV(text) {
   });
 }
 
+/* Onglets de la Comptabilité (affichés sous le titre « Comptabilité » du menu de gauche, repliés par défaut). */
+const COMPTA_ONGLETS = [
+  ["effectifs", "Statistiques"], ["suivi", "Suivi par classe"], ["redevables", "Liste des redevables"], ["registre", "Registre"], ["rappel", "Rappel"], ["paiement", "Paiement"],
+  ["stats", "Stats paiement"], ["elevesCompta", "Élèves en comptabilité"],
+  ["personnel", "Personnel / Paie"], ["depenses", "Dépenses"], ["budget", "Budget"], ["rapport", "Rapport global"], ["rapportMensuel", "Rapport mensuel"], ["parametres", "Paramètres"],
+];
+
+/* Regroupement des onglets de la Comptabilité sous quelques titres cliquables. */
+const COMPTA_GROUPES = [
+  { k: "g1", label: "Élèves et effectifs", onglets: ["effectifs", "elevesCompta", "suivi", "registre"] },
+  { k: "g2", label: "Paiements", onglets: ["paiement", "redevables", "rappel", "stats"] },
+  { k: "g3", label: "Gestion financière", onglets: ["personnel", "depenses", "budget"] },
+  { k: "g4", label: "Rapports", onglets: ["rapport", "rapportMensuel"] },
+  { k: "g5", label: "Paramètres", onglets: ["parametres"] },
+];
+
 /* Cycle d'un niveau scolaire : préscolaire, primaire (1ère-6ème), collège (7ème-10ème), lycée (11ème-terminale). */
 const cycleDeNiveau = (niveau) => {
   const n = String(niveau || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -255,6 +285,7 @@ export default function App() {
   const [conflit, setConflit] = useState(false);
   const versionServeur = useRef(null); // dernière date de mise à jour connue côté serveur
   const [menu, setMenu] = useState("accueil");
+  const [comptaGroupe, setComptaGroupe] = useState(""); // groupe d'onglets de la Comptabilité actuellement déplié
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const [classes, setClasses] = useState(initClasses());
@@ -331,7 +362,17 @@ export default function App() {
         setNotes((d.notes || initNotes()).filter(n => idsEleves.has(n.studentId)));
         setMateriels(d.materiels || initMateriels());
         setArchives(d.archives || {});
-        setCorbeille(d.corbeille || []);
+        {
+          // Données sans élève / sans membre du personnel : on ne les efface plus en silence, on les met à l'abri dans la Corbeille.
+          const orph = {
+            paiements: (d.paiements || []).filter(p => !idsEleves.has(p.studentId)),
+            paieHist: (d.paieHist || []).filter(p => !idsStaff.has(p.staffId)),
+            notes: (d.notes || []).filter(n => !idsEleves.has(n.studentId)),
+            conduites: (d.conduites || []).filter(c => !idsEleves.has(c.studentId)),
+          };
+          const nbOrph = orph.paiements.length + orph.paieHist.length + orph.notes.length + orph.conduites.length;
+          setCorbeille(nbOrph ? [...(d.corbeille || []), { id: uid("cb"), type: "orphelins", data: orph, label: `Données sans élève ni personnel rattaché (${orph.paiements.length} paiement(s), ${orph.notes.length} note(s), ${orph.paieHist.length} paie(s), ${orph.conduites.length} conduite(s))`, dateSuppression: new Date().toISOString().slice(0, 10), anneeScolaire: (d.config && d.config.anneeScolaire) || null }] : (d.corbeille || []));
+        }
         setBudgets(d.budgets || []);
         setConduites((d.conduites || []).filter(c => idsEleves.has(c.studentId)));
         {
@@ -435,6 +476,8 @@ export default function App() {
   const [niveauConfigOuvert, setNiveauConfigOuvert] = useState(null);
   const [nouvellePeriodeNiveau, setNouvellePeriodeNiveau] = useState("");
   const [nouvelleTrancheNiveau, setNouvelleTrancheNiveau] = useState("");
+  const [copieCibles, setCopieCibles] = useState([]);
+  const [copieOptions, setCopieOptions] = useState({ matieres: true, bareme: false, periodes: false, frais: false });
 
   /* ---- Bulletin ---- */
   const [bulClasse, setBulClasse] = useState("cl1");
@@ -539,6 +582,8 @@ export default function App() {
       if (!window.confirm(`Attention : cet élément a été supprimé pendant l'année scolaire ${item.anneeScolaire}, et vous êtes actuellement sur ${config.anneeScolaire}. Ses notes/paiements pourraient ne pas correspondre à l'année en cours. Continuer la restauration quand même ?`)) return;
     }
     if (item.type === "eleve") {
+      const mat = (item.data.student.matricule || "").trim().toLowerCase();
+      if (mat && students.some(x => (x.matricule || "").trim().toLowerCase() === mat)) window.alert(`Attention : le matricule "${item.data.student.matricule}" est déjà utilisé par un autre élève. Corrigez-le dans le menu Élèves après la restauration.`);
       const classeExiste = classes.some(c => c.id === item.data.student.classeId);
       if (!classeExiste) window.alert("Attention : la classe de cet élève n'existe plus (elle a été supprimée entre-temps). L'élève sera restauré sans classe — pensez à lui en réattribuer une dans le menu Élèves.");
       setStudents(prev => [...prev, { ...item.data.student, classeId: classeExiste ? item.data.student.classeId : null }]);
@@ -548,6 +593,9 @@ export default function App() {
       setPaiements(prev => [...prev, ...paiementsValides]);
       setNotes(prev => [...prev, ...item.data.notes]);
       setConduites(prev => [...prev, ...item.data.conduites]);
+    } else if (item.type === "orphelins") {
+      window.alert("Ces données n'ont plus d'élève ni de membre du personnel rattaché : elles sont gardées ici par sécurité et ne peuvent pas être remises en place automatiquement.");
+      return;
     } else if (item.type === "classe") {
       setClasses(prev => [...prev, item.data]);
     } else if (item.type === "staff") {
@@ -781,6 +829,62 @@ export default function App() {
   };
 
   /* ---------- Actions Bulletin ---------- */
+  // Copie la configuration d'un niveau vers d'autres niveaux, SANS jamais effacer de matière ni de note existante.
+  const copierConfigNiveau = () => {
+    const source = niveauConfigOuvert;
+    const cibles = copieCibles.filter(n => n !== source);
+    const o = copieOptions;
+    if (!source || !cibles.length) { window.alert("Cochez au moins un niveau de destination."); return; }
+    if (!o.matieres && !o.bareme && !o.periodes && !o.frais) { window.alert("Cochez au moins un élément à copier."); return; }
+    const cfgSource = configNiveau(source);
+    const matSource = matieresConfig[source] || [];
+    const norm = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const aDesNotes = (niveau) => {
+      const ids = new Set(students.filter(st => niveauDe(st.classeId) === niveau).map(st => st.id));
+      return notes.some(n => ids.has(n.studentId)) || conduites.some(cd => ids.has(cd.studentId));
+    };
+    const lignes = [];
+    cibles.forEach(n => {
+      const l = [];
+      if (o.matieres) l.push("matières et coefficients (ajout/mise à jour, rien n'est supprimé)");
+      if (o.frais) l.push(`frais annuel ${fmt(cfgSource.fraisAnnuel)}`);
+      if (o.bareme) l.push(aDesNotes(n) ? "barème (IGNORÉ : des notes existent)" : `barème ${cfgSource.bareme}`);
+      if (o.periodes) l.push(aDesNotes(n) ? "périodes (IGNORÉ : des notes existent)" : `périodes (${cfgSource.periodes.join(", ")})`);
+      lignes.push(`• ${n} : ${l.join(" ; ")}`);
+    });
+    if (!window.confirm(`Copier la configuration de « ${source} » vers :\n\n${lignes.join("\n")}\n\nContinuer ?`)) return;
+    if (o.matieres) {
+      setMatieresConfig(prev => {
+        const suite = { ...prev };
+        cibles.forEach(n => {
+          let liste = [...(suite[n] || [])];
+          matSource.forEach(ms => {
+            const i = liste.findIndex(m => norm(m.nom) === norm(ms.nom));
+            if (i >= 0) liste[i] = { ...liste[i], coef: ms.coef };
+            else liste.push({ id: uid("mt"), nom: ms.nom, coef: ms.coef });
+          });
+          suite[n] = liste;
+        });
+        return suite;
+      });
+    }
+    if (o.frais || o.bareme || o.periodes) {
+      setConfigNiveaux(prev => {
+        const suite = { ...prev };
+        cibles.forEach(n => {
+          const base = prev[n] || { fraisAnnuel: 0, bareme: 20, periodes: ["Trimestre 1", "Trimestre 2", "Trimestre 3"] };
+          const modif = {};
+          if (o.frais) modif.fraisAnnuel = cfgSource.fraisAnnuel;
+          if (o.bareme && !aDesNotes(n)) modif.bareme = cfgSource.bareme;
+          if (o.periodes && !aDesNotes(n)) modif.periodes = [...cfgSource.periodes];
+          suite[n] = { ...base, ...modif };
+        });
+        return suite;
+      });
+    }
+    window.alert(`Configuration copiée vers ${cibles.length} niveau(x). Vérifiez dans chaque niveau si besoin.`);
+    setCopieCibles([]);
+  };
   const saveMatiere = (niveau) => {
     if (!matiereForm.nom || !matiereForm.coef) return;
     setMatieresConfig(prev => {
@@ -1101,6 +1205,7 @@ export default function App() {
     return <div className="f-body" style={{ minHeight: "100vh", background: C.paper, display: "flex", alignItems: "center", justifyContent: "center" }}>{FONTS}Chargement des données…</div>;
   }
 
+
   const items = [
     { k: "accueil", label: "Accueil", icon: Home },
     { k: "eleves", label: "Élèves", icon: Users },
@@ -1347,14 +1452,12 @@ export default function App() {
         <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Classes</div>
         <div style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Ajoutez autant de niveaux que nécessaire — aucune limite. Pour plusieurs sections d'un même niveau (ex : 1ère A, 1ère B, 1ère C), donnez-leur le même "Niveau" — le passage en classe supérieure s'appuiera dessus, pas sur le nom de la classe.</div>
 
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Configuration rapide</div>
+        <Pliable key="pl-Configuration rapide" titre="Configuration rapide">
           <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Crée en un clic les niveaux manquants, dans l'ordre : {NIVEAUX_STANDARDS.join(" → ")}.</div>
           <Btn kind="brass" onClick={configurerNiveauxStandards}><Plus size={13} /> Configurer les 16 niveaux standards</Btn>
-        </Card>
+        </Pliable>
 
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Année scolaire</div>
+        <Pliable key="pl-Année scolaire" titre="Année scolaire">
           <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Chaque année scolaire garde ses propres notes, paiements, salaires, dépenses et matériels — vous pouvez revenir sur une année passée à tout moment. Au passage à la nouvelle année, chaque élève admis (moyenne annuelle ≥ 10/20) passe automatiquement dans la classe suivante ; les élèves en échec restent dans leur classe actuelle.</div>
           <Select value={anneeEnAttente || config.anneeScolaire} onChange={e => setAnneeEnAttente(e.target.value)}>
             {ANNEES_SCOLAIRES.map(a => <option key={a} value={a}>{a}</option>)}
@@ -1377,9 +1480,8 @@ export default function App() {
           <div style={{ marginTop: 12, padding: 10, background: C.paper, borderRadius: 8, fontSize: 11.5, color: C.textSoft }}>
             Contenu actuel de <b style={{ color: C.text }}>{config.anneeScolaire}</b> : {notes.length} note(s) · {paiements.length} paiement(s) · {paieHist.length} salaire(s) versé(s) · {depenses.length} dépense(s) · {materiels.length} matériel(s)
           </div>
-        </Card>
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Ajouter une classe (section)</div>
+        </Pliable>
+        <Pliable key="pl-Ajouter une classe (section)" titre="Ajouter une classe (section)">
           <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
             <Select value={nouvelleClasseNiveau} onChange={e => setNouvelleClasseNiveau(e.target.value)} style={{ flex: 1, minWidth: 160 }}>
               <option value="">Choisir un niveau…</option>
@@ -1399,10 +1501,9 @@ export default function App() {
               <button onClick={() => deleteClasse(c.id)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={14} color={C.rose} /></button>
             </div>
           ))}
-        </Card>
+        </Pliable>
 
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Tranches de paiement</div>
+        <Pliable key="pl-Tranches de paiement" titre="Tranches de paiement">
           <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Configuration unique, commune à toute l'école (pas de montant propre — le montant se fixe par niveau ci-dessous).</div>
           <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
             <Input placeholder="Ex : 1ère Tranche" value={nouvelleTrancheNiveau} onChange={e => setNouvelleTrancheNiveau(e.target.value)}
@@ -1415,10 +1516,9 @@ export default function App() {
               <button onClick={() => deleteTrancheEcole(t.id)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={14} color={C.rose} /></button>
             </div>
           ))}
-        </Card>
+        </Pliable>
 
-        <Card>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Configuration pédagogique et financière par niveau</div>
+        <Pliable key="pl-Configuration pédagogique et financière par niveau" titre="Configuration pédagogique et financière par niveau">
           <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Un seul réglage par niveau s'applique automatiquement à toutes ses sections (1ère A, 1ère B, 1ère C…).</div>
           <Select value={niveauConfigOuvert || ""} onChange={e => setNiveauConfigOuvert(e.target.value || null)} style={{ marginBottom: 12 }}>
             <option value="">Choisir un niveau à configurer…</option>
@@ -1475,9 +1575,33 @@ export default function App() {
                   {!(matieresConfig[niveauConfigOuvert] || []).length && <div style={{ fontSize: 11.5, color: C.textSoft }}>Aucune matière configurée.</div>}
                 </div>
               </div>
+              {(() => { const autres = [...new Set(classes.map(c => c.niveau || c.nom))].filter(n => n !== niveauConfigOuvert); return autres.length > 0 && (
+                <div style={{ marginTop: 16, borderTop: `2px dashed ${C.line}`, paddingTop: 12 }}>
+                  <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 4 }}>Copier cette configuration vers d'autres niveaux</div>
+                  <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 8 }}>Cochez les niveaux de destination, puis ce qu'il faut copier. Rien n'est supprimé : les matières sont ajoutées ou mises à jour ; le barème et les périodes ne sont copiés que si le niveau n'a encore aucune note.</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginBottom: 8 }}>
+                    <label style={{ fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+                      <input type="checkbox" checked={copieCibles.filter(n => autres.includes(n)).length === autres.length} onChange={e => setCopieCibles(e.target.checked ? [...autres] : [])} /> Tout sélectionner
+                    </label>
+                    {autres.map(n => (
+                      <label key={n} style={{ fontSize: 12, cursor: "pointer" }}>
+                        <input type="checkbox" checked={copieCibles.includes(n)} onChange={e => setCopieCibles(prev => e.target.checked ? [...prev, n] : prev.filter(x => x !== n))} /> {n}
+                      </label>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginBottom: 10 }}>
+                    {[["matieres", "Matières et coefficients"], ["frais", "Frais annuel"], ["bareme", "Barème"], ["periodes", "Trimestres / semestres"]].map(([k, l]) => (
+                      <label key={k} style={{ fontSize: 12, cursor: "pointer", color: C.ink, fontWeight: 600 }}>
+                        <input type="checkbox" checked={!!copieOptions[k]} onChange={e => setCopieOptions(prev => ({ ...prev, [k]: e.target.checked }))} /> {l}
+                      </label>
+                    ))}
+                  </div>
+                  <Btn onClick={copierConfigNiveau}><Check size={13} /> Copier vers {copieCibles.filter(n => autres.includes(n)).length} niveau(x)</Btn>
+                </div>
+              ); })()}
             </div>
           ); })()}
-        </Card>
+        </Pliable>
 
         {classeSelectionnee && (
           <Card>
@@ -1587,8 +1711,7 @@ export default function App() {
         </div>
 
         {matieres.length > 0 && periodesClasse.length > 0 && (
-          <Card className="no-print" style={{ background: C.paperCard }}>
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Dicter les notes d'un élève à la voix</div>
+          <Pliable key="pl-Dicter les notes d'un élève à la voix" titre="Dicter les notes d'un élève à la voix" className="no-print" style={{ background: C.paperCard }}>
             <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Sélectionnez l'élève et la période, puis dictez chaque note dans l'ordre des {matieres.length} matières ({matieres.map(m => m.nom).join(", ")}) — par exemple : « 10, 12, 13, 5, 9 ».</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
               <Select value={eleveDictee} onChange={e => setEleveDictee(e.target.value)}>
@@ -1632,7 +1755,7 @@ export default function App() {
                 </div>
               </div>
             )}
-          </Card>
+          </Pliable>
         )}
 
         {!matieres.length ? (
@@ -2320,8 +2443,7 @@ export default function App() {
           <Btn kind="ghost" onClick={() => setListeAnnuelleView(true)}><ListOrdered size={13} /> Liste annuelle des notes</Btn>
         </div>
 
-        <Card className="no-print">
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>Configuration de l'établissement</div>
+        <Pliable key="pl-Configuration de l'établissement" titre="Configuration de l'établissement" className="no-print">
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 4 }}>
             <div>
               <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 4 }}>Nom de l'établissement</div>
@@ -2358,11 +2480,10 @@ export default function App() {
             </div>
           </div>
           <div style={{ fontSize: 10.5, color: C.textSoft, marginTop: 10 }}>Le barème, les matières/coefficients et les trimestres/semestres de chaque classe se configurent désormais dans le menu <b>Classes</b> (bouton "Configurer notes").</div>
-        </Card>
+        </Pliable>
 
-        <Card className="no-print">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
-            <div style={{ fontWeight: 700, fontSize: 13 }}><ListOrdered size={14} style={{ verticalAlign: "-2px", marginRight: 4 }} />Classement — {classes.find(c => c.id === bulClasse)?.nom} ({bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})</div>
+        <Pliable key="pl-classement" className="no-print" titre={`Classement — ${classes.find(c => c.id === bulClasse)?.nom || ""} (${bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})`}>
+          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
             <Btn onClick={() => setPrintAllView(true)}><Printer size={13} /> Imprimer tous les bulletins de la classe</Btn>
           </div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -2383,7 +2504,7 @@ export default function App() {
               {!classement.length && <tr><Td style={{ textAlign: "center", color: C.textSoft }} colSpan={4}>Aucun élève dans cette classe.</Td></tr>}
             </tbody>
           </table>
-        </Card>
+        </Pliable>
 
         {bulEleve && <div className="print-area">{renderBulletinEleve(bulEleve)}</div>}
       </div>
@@ -2407,11 +2528,7 @@ export default function App() {
 
     const recu = recuId ? paiements.find(p => p.id === recuId) : null;
     const totalG = students.filter(s => s.sexe === "M").length, totalF = students.filter(s => s.sexe === "F").length;
-    const subtabs = [
-      ["effectifs", "Statistiques"], ["suivi", "Suivi par classe"], ["redevables", "Liste des redevables"], ["registre", "Registre"], ["rappel", "Rappel"], ["paiement", "Paiement"],
-      ["stats", "Stats paiement"], ["elevesCompta", "Élèves en comptabilité"],
-      ["personnel", "Personnel / Paie"], ["depenses", "Dépenses"], ["budget", "Budget"], ["rapport", "Rapport global"], ["rapportMensuel", "Rapport mensuel"], ["parametres", "Paramètres"],
-    ];
+    const subtabs = COMPTA_ONGLETS;
 
     return (
       <div>
@@ -2419,8 +2536,25 @@ export default function App() {
           <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600 }}>Comptabilité</div>
           <Btn kind="ghost" onClick={() => setComptaAuthed(false)}><Lock size={13} /> Verrouiller</Btn>
         </div>
-        <div className="no-print" style={{ display: "flex", gap: 6, marginBottom: 14, flexWrap: "wrap" }}>
-          {subtabs.map(([k, l]) => <Btn key={k} kind={compTab === k ? "primary" : "ghost"} onClick={() => setCompTab(k)}>{l}</Btn>)}
+        <div className="no-print" style={{ marginBottom: 14 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {COMPTA_GROUPES.map(g => {
+              const actif = g.onglets.includes(compTab);
+              const unique = g.onglets.length === 1;
+              const nomOnglet = (k) => (subtabs.find(([x]) => x === k) || [])[1];
+              return (
+                <Btn key={g.k} kind={actif ? "primary" : "ghost"} onClick={() => { if (unique) { setCompTab(g.onglets[0]); setComptaGroupe(""); } else setComptaGroupe(comptaGroupe === g.k ? "" : g.k); }}>
+                  {g.label}{actif && !unique ? ` — ${nomOnglet(compTab)}` : ""}
+                  {!unique && <ChevronDown size={13} style={{ transition: "transform .2s", transform: comptaGroupe === g.k ? "rotate(180deg)" : "none" }} />}
+                </Btn>
+              );
+            })}
+          </div>
+          {COMPTA_GROUPES.filter(g => g.k === comptaGroupe).map(g => (
+            <div key={g.k} style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8, padding: "8px 10px", background: C.paperCard, border: `1px solid ${C.line}`, borderRadius: 10 }}>
+              {g.onglets.map(k => <Btn key={k} kind={compTab === k ? "primary" : "ghost"} onClick={() => { setCompTab(k); setComptaGroupe(""); }}>{(subtabs.find(([x]) => x === k) || [])[1]}</Btn>)}
+            </div>
+          ))}
         </div>
 
         {compTab === "effectifs" && (
@@ -2566,19 +2700,26 @@ export default function App() {
 
         {compTab === "rappel" && (() => {
           const liste = students.filter(s => s.classeId === rappelClasse && eligiblePourListes(s) && studentReste(s) > 0).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+          // 6 lettres par page (2 colonnes x 3 lignes) avec une écriture lisible (≈ 10 pt à l'impression).
+          const PAR_PAGE = 6;
           const pages = [];
-          for (let i = 0; i < liste.length; i += 10) pages.push(liste.slice(i, i + 10));
+          for (let i = 0; i < liste.length; i += PAR_PAGE) pages.push(liste.slice(i, i + PAR_PAGE));
+          const aujourdhui = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 
           const Lettre = (s) => (
-            <div style={{ border: `1.5px solid ${C.ink}`, borderRadius: 5, padding: "10px 12px", fontSize: 9.5, lineHeight: 1.5, display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: 130 }}>
+            <div style={{ border: `1.5px solid ${C.ink}`, borderRadius: 6, padding: "5mm 6mm", fontSize: 13, lineHeight: 1.55, display: "flex", flexDirection: "column", justifyContent: "space-between", height: "80mm", boxSizing: "border-box", breakInside: "avoid", background: "#fff", color: "#000" }}>
               <div>
-                <div style={{ textAlign: "center", fontWeight: 700, fontSize: 10.5, textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6, borderBottom: `1px solid ${C.line}`, paddingBottom: 4 }}>Lettre de rappel</div>
+                <div style={{ textAlign: "center", fontWeight: 700, fontSize: 14, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 8, borderBottom: `1.5px solid ${C.ink}`, paddingBottom: 5 }}>Lettre de rappel</div>
+                <div style={{ fontSize: 11.5, color: "#333", marginBottom: 6 }}>{(classes.find(c => c.id === s.classeId) || {}).nom} · {aujourdhui}</div>
                 <div>
-                  La direction de <b>{config.etablissement}</b> rappelle que les frais de scolarité de <b>{s.prenoms} {s.nom}</b>, Matricule : <b className="f-mono">{s.matricule}</b>, ne sont pas encore intégralement réglés.
+                  La direction de <b>{config.etablissement}</b> rappelle que les frais de scolarité de <b>{s.prenoms} {s.nom}</b> (Matricule : <b>{s.matricule}</b>) ne sont pas encore intégralement réglés.
                 </div>
-                <div style={{ marginTop: 5 }}>Montant restant dû : <b style={{ color: C.rose }}>{fmt(studentReste(s))}</b></div>
+                <div style={{ marginTop: 8, fontSize: 14 }}>Montant restant dû : <b style={{ fontSize: 15 }}>{fmt(studentReste(s))}</b></div>
               </div>
-              <div style={{ fontSize: 8.5, fontStyle: "italic", color: C.textSoft, marginTop: 6 }}>Merci de bien vouloir régulariser cette situation dans les meilleurs délais.</div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 8 }}>
+                <div style={{ fontSize: 11.5, fontStyle: "italic", color: "#333" }}>Merci de bien vouloir régulariser cette situation dans les meilleurs délais.</div>
+                <div style={{ fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap" }}>La Direction</div>
+              </div>
             </div>
           );
 
@@ -2589,9 +2730,10 @@ export default function App() {
                 <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer les lettres</Btn>
               </div>
               {!liste.length && <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucun paiement en cours dans cette classe — rien à rappeler.</div></Card>}
+              {/* Pas de .print-area ici : chaque page suit le flux normal (comme les bulletins), sinon les pages se superposent à l'impression. */}
               {pages.map((groupe, pIdx) => (
-                <div key={pIdx} className="print-area" style={{ pageBreakAfter: pIdx < pages.length - 1 ? "always" : "auto", marginBottom: 16 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <div key={pIdx} style={{ padding: "12mm 12mm", boxSizing: "border-box", pageBreakAfter: pIdx < pages.length - 1 ? "always" : "auto", breakAfter: pIdx < pages.length - 1 ? "page" : "auto" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5mm" }}>
                     {groupe.map(s => <div key={s.id}>{Lettre(s)}</div>)}
                   </div>
                 </div>
@@ -2876,8 +3018,7 @@ export default function App() {
 
         {compTab === "budget" && (
           <div>
-            <Card>
-              <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Prévoir une ligne de budget</div>
+            <Pliable key="pl-Prévoir une ligne de budget" titre="Prévoir une ligne de budget">
               <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Le montant restant et l'éventuel dépassement se calculent automatiquement à partir des dépenses déjà enregistrées portant le même type (catégorie).</div>
               <div style={{ display: "flex", gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
                 <Input type="date" value={budgetForm.date} onChange={e => setBudgetForm({ ...budgetForm, date: e.target.value })} />
@@ -2889,7 +3030,7 @@ export default function App() {
                 <Btn onClick={saveBudget}>{budgetForm.id ? <Check size={13} /> : <Plus size={13} />}</Btn>
                 {budgetForm.id && <Btn kind="ghost" onClick={() => setBudgetForm({ date: today, type: "", montantPrevu: "" })}><X size={13} /></Btn>}
               </div>
-            </Card>
+            </Pliable>
             <Card style={{ padding: 0, overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr><Th>Date</Th><Th>Type</Th><Th>Montant total prévu</Th><Th>Montant restant</Th><Th>Remarque</Th><Th>Actions</Th></tr></thead>
@@ -2923,8 +3064,7 @@ export default function App() {
         )}
 
         {compTab === "parametres" && (
-          <Card style={{ maxWidth: 360 }}>
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 10 }}>Devise</div>
+          <Pliable key="pl-Devise" titre="Devise" style={{ maxWidth: 360 }}>
             <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 6 }}>Utilisée pour tous les montants (paiements, reçus, paie, dépenses, bilan).</div>
             <Select value={config.devise} onChange={e => setConfig({ ...config, devise: e.target.value })} style={{ width: "100%", marginBottom: 8 }}>
               <option value="GNF">GNF — Franc guinéen</option>
@@ -2941,12 +3081,11 @@ export default function App() {
             <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.line}`, fontSize: 11.5, color: C.textSoft }}>
               Le mot de passe comptabilité n'est plus modifiable depuis cet écran. Pour le changer, ouvrez votre projet Supabase → Table Editor → table <b>app_state</b> → ligne <b>main</b> → modifiez le champ <b>comptaPassword</b> dans la colonne "data".
             </div>
-          </Card>
+          </Pliable>
         )}
 
         {compTab === "parametres" && (
-          <Card style={{ maxWidth: 360, marginTop: 14 }}>
-            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Logo de l'école</div>
+          <Pliable key="pl-Logo de l'école" titre="Logo de l'école" style={{ maxWidth: 360, marginTop: 14 }}>
             <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Affiché sur l'en-tête du reçu de paiement et du bulletin.</div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div style={{ width: 56, height: 56, borderRadius: "50%", border: `2px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
@@ -2960,7 +3099,7 @@ export default function App() {
                 {config.logo && <div><button onClick={() => setConfig({ ...config, logo: null })} style={{ background: "none", border: "none", color: C.rose, fontSize: 11, cursor: "pointer", padding: 0, marginTop: 4 }}>Retirer le logo</button></div>}
               </div>
             </div>
-          </Card>
+          </Pliable>
         )}
 
         {compTab === "rapport" && (
