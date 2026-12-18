@@ -147,6 +147,246 @@ function Card({ children, style, className }) {
   return <div className={className} style={{ background: C.paperCard, border: `1px solid ${C.line}`, borderRadius: 12, padding: 16, marginBottom: 14, ...style }}>{children}</div>;
 }
 /* Bloc à titre cliquable : replié par défaut, un clic sur le titre l'ouvre ou le referme. */
+/* =================== Dictée vocale par matière (toute la classe) =================== */
+const MOTS_NOMBRES = { zero: 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16, vingt: 20 };
+function analyserDictee(texte) {
+  // Renvoie une liste d'actions : {type:"note", v} | {type:"suivant"} | {type:"retour"} | {type:"stop"}
+  const t = String(texte || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/(\d),(\d)/g, "$1.$2");
+  const mots = t.match(/\d+(?:\.\d+)?|[a-z]+/g) || [];
+  const actions = [];
+  for (let i = 0; i < mots.length; i++) {
+    const m = mots[i];
+    if (/^\d/.test(m)) { actions.push({ type: "note", v: parseFloat(m) }); continue; }
+    if (m === "demi") { const d = actions[actions.length - 1]; if (d && d.type === "note" && Number.isInteger(d.v)) d.v += 0.5; continue; }
+    if (m === "virgule" && mots[i + 1] === "cinq") { const d = actions[actions.length - 1]; if (d && d.type === "note" && Number.isInteger(d.v)) { d.v += 0.5; i++; } continue; }
+    if (m === "dix" && ["sept", "huit", "neuf"].includes(mots[i + 1])) { actions.push({ type: "note", v: 10 + MOTS_NOMBRES[mots[i + 1]] }); i++; continue; }
+    if (m in MOTS_NOMBRES) { actions.push({ type: "note", v: MOTS_NOMBRES[m] }); continue; }
+    if (["suivant", "suivante", "passe", "passer", "absent", "absente"].includes(m)) { actions.push({ type: "suivant" }); continue; }
+    if (["retour", "precedent", "precedente", "recule", "reculer", "corrige", "corriger"].includes(m)) { actions.push({ type: "retour" }); continue; }
+    if (["stop", "arret", "arrete", "pause", "termine", "fini"].includes(m)) { actions.push({ type: "stop" }); continue; }
+  }
+  return actions;
+}
+function biper(double) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const ctx = new AC();
+    const ton = (f, debut, duree) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + debut); o.stop(ctx.currentTime + debut + duree); };
+    ton(double ? 660 : 880, 0, 0.09); if (double) ton(990, 0.14, 0.14);
+    setTimeout(() => { try { ctx.close(); } catch (e) {} }, 600);
+  } catch (e) {}
+}
+
+function DicteeVocale({ eleves, matieres, periodes, bareme, noteA, setNote }) {
+  const [periode, setPeriode] = React.useState("");
+  const [mode, setMode] = React.useState("eleve"); // "eleve" : toutes les matières d'un élève puis l'élève suivant ; "matiere" : tous les élèves pour une matière
+  const [saute, setSaute] = React.useState(true);
+  const [actif, setActif] = React.useState(false);
+  const [pos, setPos] = React.useState({ m: 0, i: 0 });
+  const [msg, setMsg] = React.useState("");
+  const [dernier, setDernier] = React.useState("");
+  const [fini, setFini] = React.useState(false);
+  const [historique, setHistorique] = React.useState([]);
+  const [niveauMicro, setNiveauMicro] = React.useState(null); // null | {pct, texte}
+  const actifRef = React.useRef(false);
+  const posRef = React.useRef({ m: 0, i: 0 });
+  const recoRef = React.useRef(null);
+  const props = React.useRef(null);
+  props.current = { eleves, matieres, periode, bareme, noteA, setNote, saute, mode };
+  const ligneCourante = React.useRef(null);
+  const microRef = React.useRef(null);
+
+  const couperTestMicro = () => {
+    const mr = microRef.current; if (!mr) return;
+    clearInterval(mr.timer); clearTimeout(mr.fin);
+    try { mr.flux.getTracks().forEach(t => t.stop()); } catch (e) {}
+    try { mr.ctx.close(); } catch (e) {}
+    microRef.current = null;
+  };
+  React.useEffect(() => () => { actifRef.current = false; try { recoRef.current && recoRef.current.stop(); } catch (e) {} couperTestMicro(); }, []);
+  React.useEffect(() => { try { ligneCourante.current && ligneCourante.current.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {} }, [pos.i, pos.m]);
+
+  const aller = (m, i) => { posRef.current = { m, i }; setPos({ m, i }); };
+  const estFait = (m, i) => { const P = props.current; return P.saute && P.noteA(P.eleves[i].id, P.matieres[m].id, P.periode) != null; };
+  // Cellule suivante à dicter (élève × matière), dans l'ordre du mode choisi ; null s'il n'y en a plus.
+  const prochaine = (m, i) => {
+    const P = props.current, N = P.eleves.length, M = P.matieres.length;
+    let mm = m, ii = i;
+    for (;;) {
+      if (P.mode === "matiere") { ii++; if (ii >= N) { mm++; ii = 0; } } else { mm++; if (mm >= M) { ii++; mm = 0; } }
+      if (mm >= M || ii >= N) return null;
+      if (!estFait(mm, ii)) return { m: mm, i: ii };
+    }
+  };
+  const precedente = (m, i) => {
+    const P = props.current, N = P.eleves.length, M = P.matieres.length;
+    let mm = m, ii = i;
+    if (P.mode === "matiere") { ii--; if (ii < 0) { mm--; ii = N - 1; } } else { mm--; if (mm < 0) { ii--; mm = M - 1; } }
+    return (mm < 0 || ii < 0) ? null : { m: mm, i: ii };
+  };
+  const arreter = (message) => {
+    actifRef.current = false; setActif(false);
+    try { recoRef.current && recoRef.current.stop(); } catch (e) {}
+    if (message) setMsg(message);
+  };
+  const avancer = () => {
+    const P = props.current; const { m, i } = posRef.current;
+    const n = prochaine(m, i);
+    if (!n) { biper(true); setFini(true); arreter("🎉 Dictée terminée : tout est saisi."); return; }
+    if (P.mode === "matiere" && n.m !== m) { biper(true); setMsg(`✅ Fin de « ${P.matieres[m].nom} ». Passage à « ${P.matieres[n.m].nom} ».`); }
+    else if (P.mode === "eleve" && n.i !== i) { biper(true); setMsg(`✅ ${P.eleves[i].prenoms} ${P.eleves[i].nom} terminé(e). Élève suivant : ${P.eleves[n.i].prenoms} ${P.eleves[n.i].nom}.`); }
+    aller(n.m, n.i);
+  };
+  const traiter = (texte) => {
+    const P = props.current; if (!P.eleves.length) return;
+    setDernier(texte);
+    for (const a of analyserDictee(texte)) {
+      if (!actifRef.current) break;
+      const { m, i } = posRef.current; const s = P.eleves[i], mat = P.matieres[m];
+      if (a.type === "stop") { arreter("⏸️ Dictée en pause."); break; }
+      if (a.type === "retour") { const pr = precedente(m, i); if (pr) aller(pr.m, pr.i); continue; }
+      if (a.type === "suivant") { avancer(); continue; }
+      if (a.type === "note") {
+        if (a.v > P.bareme || a.v < 0) { setMsg(`⚠️ ${s.prenoms} ${s.nom} — ${mat.nom} : ${a.v} dépasse le barème (${P.bareme}). Répétez la note.`); biper(false); break; }
+        const avant = P.noteA(s.id, mat.id, P.periode);
+        setHistorique(h => [...h.slice(-49), { sid: s.id, mid: mat.id, per: P.periode, avant, nom: `${s.prenoms} ${s.nom}`, mat: mat.nom, m, i }]);
+        P.setNote(s.id, mat.id, P.periode, String(a.v), P.bareme);
+        setMsg(`✔ ${s.prenoms} ${s.nom} — ${mat.nom} : ${a.v}`); biper(false);
+        avancer();
+      }
+    }
+  };
+  const annulerDerniere = () => {
+    const h = historique[historique.length - 1]; if (!h) return;
+    props.current.setNote(h.sid, h.mid, h.per, h.avant == null ? "" : String(h.avant), props.current.bareme);
+    setHistorique(prev => prev.slice(0, -1));
+    aller(h.m, h.i); setMsg(`↩ Note annulée : ${h.nom} — ${h.mat}`);
+  };
+  const lancer = () => {
+    const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const reco = new Reco();
+    reco.lang = "fr-FR"; reco.continuous = true; reco.interimResults = false; reco.maxAlternatives = 3;
+    reco.onresult = (e) => {
+      for (let k = e.resultIndex; k < e.results.length; k++) {
+        const r = e.results[k]; if (!r.isFinal) continue;
+        // Parmi les variantes proposées par la reconnaissance, on prend la première qui contient une note ou une commande.
+        let choix = r[0] && r[0].transcript;
+        for (let j = 0; j < r.length; j++) { if (r[j] && analyserDictee(r[j].transcript).length) { choix = r[j].transcript; break; } }
+        traiter(choix);
+      }
+    };
+    reco.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") arreter("Le micro est refusé : autorisez le micro pour ce site (icône cadenas), puis réessayez.");
+      else if (e.error === "network") arreter("Pas de connexion : la reconnaissance vocale a besoin d'internet.");
+      else if (e.error === "audio-capture") arreter("Aucun micro détecté. Branchez un micro ou un casque, puis réessayez.");
+    };
+    reco.onend = () => { if (actifRef.current) setTimeout(() => { if (actifRef.current) { try { lancer(); } catch (err) {} } }, 250); };
+    recoRef.current = reco;
+    reco.start();
+  };
+  const demarrer = () => {
+    const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Reco) { window.alert("La reconnaissance vocale n'est pas disponible sur ce navigateur. Utilisez Google Chrome."); return; }
+    if (!periode) { window.alert("Choisissez d'abord la période (trimestre ou semestre)."); return; }
+    if (!eleves.length || !matieres.length) { window.alert("Cette classe n'a pas d'élèves ou de matières."); return; }
+    couperTestMicro(); setNiveauMicro(null);
+    setFini(false); setMsg("");
+    let { m, i } = posRef.current;
+    m = Math.min(m, matieres.length - 1); i = Math.min(i, eleves.length - 1);
+    if (estFait(m, i)) { const n = prochaine(m, i); if (n) { m = n.m; i = n.i; } }
+    aller(m, i);
+    actifRef.current = true; setActif(true);
+    try { lancer(); } catch (e) { arreter("Impossible de démarrer le micro. Réessayez."); }
+  };
+  // Test du micro : jauge de volume pendant 8 secondes (réglages anti-bruit et anti-écho activés).
+  const testerMicro = async () => {
+    if (actif) return;
+    couperTestMicro();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setNiveauMicro({ pct: 0, texte: "Test impossible sur ce navigateur." }); return; }
+    try {
+      const flux = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      const AC = window.AudioContext || window.webkitAudioContext; const ctx = new AC();
+      const an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(flux).connect(an);
+      const buf = new Uint8Array(an.fftSize); let crete = 0;
+      const timer = setInterval(() => {
+        an.getByteTimeDomainData(buf);
+        let max = 0; for (let k = 0; k < buf.length; k++) max = Math.max(max, Math.abs(buf[k] - 128));
+        const pct = Math.min(100, Math.round(max / 128 * 140)); crete = Math.max(crete * 0.9, pct);
+        setNiveauMicro({ pct, texte: pct < 8 ? "Je n'entends presque rien : parlez, ou rapprochez le micro (10 à 15 cm de la bouche)." : pct < 25 ? "Volume faible : rapprochez un peu le micro ou parlez plus fort." : pct > 92 ? "Trop fort : éloignez un peu le micro." : "✔ Très bon niveau." });
+      }, 120);
+      microRef.current = { flux, ctx, timer, fin: setTimeout(() => { couperTestMicro(); setNiveauMicro(n => n && { ...n, texte: n.texte + " (test terminé)" }); }, 8000) };
+    } catch (e) {
+      setNiveauMicro({ pct: 0, texte: e && e.name === "NotAllowedError" ? "Micro refusé : autorisez le micro pour ce site (icône cadenas)." : "Aucun micro trouvé ou micro occupé." });
+    }
+  };
+
+  const mat = matieres[Math.min(pos.m, matieres.length - 1)];
+  const cible = eleves[Math.min(pos.i, eleves.length - 1)];
+  const nbFaits = mode === "matiere" ? (mat ? eleves.filter(s => noteA(s.id, mat.id, periode) != null).length : 0) : (cible ? matieres.filter(m => noteA(cible.id, m.id, periode) != null).length : 0);
+  const total = mode === "matiere" ? eleves.length : matieres.length;
+  return (
+    <div>
+      <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10, lineHeight: 1.5 }}>
+        Choisissez la période et le mode, puis lancez la dictée. Dites chaque note : l'application l'enregistre, bipe, et passe <b>toute seule</b> à la note suivante, puis à l'élève (ou à la matière) suivant(e), jusqu'à la fin. Vous pouvez enchaîner plusieurs notes (« 12 15 8 ») ou dire « quatorze et demi ». Mots utiles : <b>suivant</b> (laisser sans note), <b>retour</b> (revenir en arrière), <b>stop</b> (pause).
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <Select value={periode} onChange={e => { setPeriode(e.target.value); setFini(false); }} disabled={actif}>
+          <option value="">Période…</option>{periodes.map(p => <option key={p} value={p}>{p}</option>)}
+        </Select>
+        <Select value={mode} onChange={e => { setMode(e.target.value); aller(0, 0); setFini(false); }} disabled={actif}>
+          <option value="eleve">Élève par élève (toutes ses matières, puis l'élève suivant)</option>
+          <option value="matiere">Matière par matière (tous les élèves, puis la matière suivante)</option>
+        </Select>
+        {mode === "matiere"
+          ? <Select value={pos.m} onChange={e => { aller(Number(e.target.value), 0); setFini(false); }} disabled={actif}>{matieres.map((m, k) => <option key={m.id} value={k}>Commencer par : {m.nom}</option>)}</Select>
+          : <Select value={pos.i} onChange={e => { aller(0, Number(e.target.value)); setFini(false); }} disabled={actif}>{eleves.map((s, k) => <option key={s.id} value={k}>Commencer par : {s.prenoms} {s.nom}</option>)}</Select>}
+        <label style={{ fontSize: 11.5, cursor: "pointer" }}><input type="checkbox" checked={saute} onChange={e => setSaute(e.target.checked)} disabled={actif} /> Sauter les notes déjà saisies</label>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        {!actif
+          ? <Btn onClick={demarrer}><Mic size={13} /> {fini ? "Recommencer" : "Démarrer la dictée"}</Btn>
+          : <Btn kind="ghost" onClick={() => arreter("⏸️ Dictée en pause.")}><X size={13} /> Pause</Btn>}
+        <Btn kind="ghost" onClick={annulerDerniere} style={!historique.length ? { opacity: .45, pointerEvents: "none" } : undefined}>↩ Annuler la dernière note</Btn>
+        {!actif && <Btn kind="ghost" onClick={testerMicro}><Mic size={13} /> Tester mon micro</Btn>}
+      </div>
+      {niveauMicro && (
+        <div style={{ marginBottom: 10, maxWidth: 420 }}>
+          <div style={{ height: 10, background: C.line, borderRadius: 6, overflow: "hidden" }}><div style={{ width: niveauMicro.pct + "%", height: "100%", background: niveauMicro.pct > 92 ? C.rose : niveauMicro.pct < 25 ? C.brass : C.sage, transition: "width .1s" }} /></div>
+          <div style={{ fontSize: 11.5, marginTop: 3, fontWeight: 600 }}>{niveauMicro.texte}</div>
+        </div>
+      )}
+      {mat && cible && (
+        <div style={{ background: actif ? C.ink : C.paperCard, color: actif ? "#fff" : C.text, border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 16px", marginBottom: 10, transition: "background .2s" }}>
+          <div style={{ fontSize: 11, opacity: .8, fontWeight: 700, letterSpacing: ".5px" }}>
+            {actif ? "🎤 J'ÉCOUTE — " : ""}{mode === "matiere" ? `MATIÈRE ${pos.m + 1}/${matieres.length}` : `ÉLÈVE ${pos.i + 1}/${eleves.length}`} · {nbFaits}/{total} NOTES SAISIES · BARÈME {bareme}
+          </div>
+          <div className="f-display" style={{ fontSize: 22, fontWeight: 700, margin: "2px 0" }}>{cible.prenoms} {cible.nom}</div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: actif ? "#F3D9A2" : C.brass }}>➜ {mat.nom} <span style={{ fontSize: 12, fontWeight: 400, opacity: .8 }}>(coef {mat.coef})</span></div>
+        </div>
+      )}
+      {msg && <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8, color: /^(⚠️|Le micro|Pas de|Impossible|Aucun)/.test(msg) ? C.rose : C.sage }}>{msg}</div>}
+      {dernier && <div style={{ fontSize: 10.5, color: C.textSoft, marginBottom: 8 }}>🎤 Dernière phrase entendue : « {dernier} »</div>}
+      {mat && cible && (
+        <div style={{ maxHeight: 260, overflowY: "auto", border: `1px solid ${C.line}`, borderRadius: 8, background: "#fff" }}>
+          {(mode === "matiere" ? eleves : matieres).map((x, k) => {
+            const n = mode === "matiere" ? noteA(x.id, mat.id, periode) : noteA(cible.id, x.id, periode);
+            const courant = mode === "matiere" ? k === pos.i : k === pos.m;
+            return (
+              <div key={x.id} ref={courant ? ligneCourante : null} onClick={() => (mode === "matiere" ? aller(pos.m, k) : aller(k, pos.i))} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "6px 10px", cursor: "pointer", borderTop: k ? `1px solid ${C.line}` : "none", background: courant ? C.brassSoft : "transparent", fontSize: 12.5 }}>
+                <span><b style={{ color: C.textSoft, marginRight: 6 }}>{k + 1}.</b>{courant ? "➜ " : ""}{mode === "matiere" ? `${x.prenoms} ${x.nom}` : `${x.nom} (coef ${x.coef})`}</span>
+                <span className="f-mono" style={{ fontWeight: 700, color: n != null ? C.sage : C.textSoft }}>{n != null ? n : "—"}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div style={{ fontSize: 10.5, color: C.textSoft, marginTop: 6, lineHeight: 1.5 }}>
+        Pour la meilleure qualité : Google Chrome à jour, internet, micro autorisé, un <b>casque-micro</b> (ou le micro du téléphone à 10–15 cm de la bouche), un endroit calme, et une voix posée avec une courte pause entre deux notes. Utilisez « Tester mon micro » avant de commencer. Touchez une ligne de la liste pour la choisir comme élément en cours.
+      </div>
+    </div>
+  );
+}
+
 function Pliable({ titre, children, style, className, defaut = false }) {
   const [ouvert, setOuvert] = useState(defaut);
   return (
@@ -1630,16 +1870,19 @@ export default function App() {
     const eleves = students.filter(s => s.classeId === saisieClasse && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
     const noteA = (studentId, matiereId, periode) => notes.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === periode)?.note ?? null;
 
+    // 1ère à 6ème : une seule fiche en paysage, toutes les matières de la classe, note de composition uniquement.
+    const fichePrimaire = cycleDeNiveau(niveauSaisie) === "primaire";
     if (ficheNotesView) {
       return (
         <div>
+          {fichePrimaire && <style>{`@media print { @page { size: landscape; } }`}</style>}
           <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
             <Btn kind="ghost" onClick={() => setFicheNotesView(false)}><X size={13} /> Fermer l'aperçu</Btn>
             <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
             <Btn kind="ghost" onClick={() => exportCSV(
               `fiche-de-notes-${classeSaisie?.nom}.csv`,
-              ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"],
-              eleves.map((s, i) => [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, s.sexe, "", "", ""])
+              fichePrimaire ? ["N°", "Prénoms et Nom", "Matricule", ...matieres.map(m => m.nom)] : ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"],
+              eleves.map((s, i) => fichePrimaire ? [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, ...matieres.map(() => "")] : [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, s.sexe, "", "", ""])
             )}><Download size={13} /> Exporter vers Excel</Btn>
           </div>
           <Card className="print-area">
@@ -1664,28 +1907,41 @@ export default function App() {
 
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 16, fontWeight: 700 }}>
               <div>Classe : {classeSaisie?.nom}</div>
-              <div>Matière : ……………………………………………………</div>
+              {fichePrimaire
+                ? <div>Période : ………………………………… — Note de composition (sur {configNiveau(niveauSaisie).bareme})</div>
+                : <div>Matière : ……………………………………………………</div>}
             </div>
 
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, border: `1px solid ${C.text}` }}>
               <thead><tr>
-                {["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"].map(h => (
+                {fichePrimaire ? (<>
+                  {["N°", "Prénoms et Nom", "Matricule"].map(h => (
+                    <th key={h} style={{ background: C.ink, color: "#fff", padding: "8px 6px", textAlign: h === "Prénoms et Nom" ? "left" : "center", fontSize: 11, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>{h}</th>
+                  ))}
+                  {matieres.map(m => (
+                    <th key={m.id} style={{ background: C.ink, color: "#fff", padding: "6px 4px", textAlign: "center", fontSize: 10.5, border: `1px solid ${C.ink}`, lineHeight: 1.2 }}>
+                      {m.nom}<div style={{ fontWeight: 400, fontSize: 9, opacity: .85 }}>coef {m.coef}</div>
+                    </th>
+                  ))}
+                </>) : ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"].map(h => (
                   <th key={h} style={{ background: C.ink, color: "#fff", padding: "8px 6px", textAlign: h === "Prénoms et Nom" ? "left" : "center", fontSize: 11, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>{h}</th>
                 ))}
               </tr></thead>
               <tbody>
                 {eleves.map((s, i) => (
-                  <tr key={s.id}>
+                  <tr key={s.id} style={{ pageBreakInside: "avoid" }}>
                     <td style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{i + 1}</td>
-                    <td style={{ padding: "10px 6px", fontWeight: 600, border: `1px solid ${C.line}` }}>{s.prenoms} {s.nom}</td>
+                    <td style={{ padding: "10px 6px", fontWeight: 600, whiteSpace: fichePrimaire ? "nowrap" : "normal", border: `1px solid ${C.line}` }}>{s.prenoms} {s.nom}</td>
                     <td className="f-mono" style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{s.matricule}</td>
-                    <td style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{s.sexe}</td>
-                    <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
-                    <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
-                    <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
+                    {fichePrimaire ? matieres.map(m => <td key={m.id} style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>) : (<>
+                      <td style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{s.sexe}</td>
+                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
+                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
+                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
+                    </>)}
                   </tr>
                 ))}
-                {!eleves.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={7}>Aucun élève dans cette classe.</td></tr>}
+                {!eleves.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={fichePrimaire ? 3 + Math.max(matieres.length, 1) : 7}>Aucun élève dans cette classe.</td></tr>}
               </tbody>
             </table>
           </Card>
@@ -1710,51 +1966,9 @@ export default function App() {
           </div>
         </div>
 
-        {matieres.length > 0 && periodesClasse.length > 0 && (
-          <Pliable key="pl-Dicter les notes d'un élève à la voix" titre="Dicter les notes d'un élève à la voix" className="no-print" style={{ background: C.paperCard }}>
-            <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Sélectionnez l'élève et la période, puis dictez chaque note dans l'ordre des {matieres.length} matières ({matieres.map(m => m.nom).join(", ")}) — par exemple : « 10, 12, 13, 5, 9 ».</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-              <Select value={eleveDictee} onChange={e => setEleveDictee(e.target.value)}>
-                <option value="">Élève…</option>{eleves.map(s => <option key={s.id} value={s.id}>{s.prenoms} {s.nom}</option>)}
-              </Select>
-              <Select value={periodeDictee} onChange={e => setPeriodeDictee(e.target.value)}>
-                <option value="">Période…</option>{periodesClasse.map(p => <option key={p} value={p}>{p}</option>)}
-              </Select>
-              <button onClick={() => demarrerEcouteVocaleNote(matieres, configNiveau(niveauSaisie).bareme)} title="Dicter les notes à la voix" style={{ background: ecouteVocaleNote ? C.rose : C.brassSoft, color: ecouteVocaleNote ? "#fff" : C.brass, border: "none", borderRadius: 20, padding: "8px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 700 }}>
-                <Mic size={13} /> {ecouteVocaleNote ? "Écoute…" : "Dicter les notes"}
-              </button>
-            </div>
-
-            {transcriptVocalNote && !notesDicteesEnAttente && (
-              <div style={{ fontSize: 11, color: C.textSoft }}>🎤 « {transcriptVocalNote} » — aucun chiffre détecté, réessayez.</div>
-            )}
-
-            {notesDicteesEnAttente && (
-              <div>
-                <div style={{ fontSize: 10.5, color: C.textSoft, marginBottom: 8 }}>🎤 « {transcriptVocalNote} »</div>
-                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8, color: C.brass }}>
-                  Vérifiez et ajustez chaque note si besoin avant de valider — {eleves.find(s => s.id === eleveDictee)?.prenoms} {eleves.find(s => s.id === eleveDictee)?.nom}, {periodeDictee} :
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: `repeat(${notesDicteesEnAttente.length}, 1fr)`, gap: 8, marginBottom: 10 }}>
-                  {notesDicteesEnAttente.map((r, i) => (
-                    <div key={r.matiereId}>
-                      <div style={{ fontSize: 10, color: C.textSoft, marginBottom: 3 }}>{r.matiereNom}</div>
-                      <Input type="number" min="0" max={configNiveau(niveauSaisie).bareme} step="0.5" placeholder="—" value={r.note ?? ""}
-                        onChange={e => setNotesDicteesEnAttente(prev => prev.map((x, j) => j === i ? { ...x, note: e.target.value === "" ? null : Number(e.target.value) } : x))}
-                        style={{ width: "100%", boxSizing: "border-box" }} />
-                    </div>
-                  ))}
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <Btn onClick={() => {
-                    if (!eleveDictee || !periodeDictee) { window.alert("Sélectionnez l'élève et la période."); return; }
-                    notesDicteesEnAttente.forEach(r => setNote(eleveDictee, r.matiereId, periodeDictee, r.note == null ? "" : String(r.note), configNiveau(niveauSaisie).bareme));
-                    setNotesDicteesEnAttente(null); setTranscriptVocalNote("");
-                  }}><Check size={13} /> Valider ces notes</Btn>
-                  <Btn kind="ghost" onClick={() => { setNotesDicteesEnAttente(null); setTranscriptVocalNote(""); }}><X size={13} /> Annuler</Btn>
-                </div>
-              </div>
-            )}
+        {matieres.length > 0 && periodesClasse.length > 0 && eleves.length > 0 && (
+          <Pliable key="pl-Dictée vocale des notes" titre="Dictée vocale des notes (élève par élève ou matière par matière)" className="no-print" style={{ background: C.paperCard }}>
+            <DicteeVocale key={saisieClasse} eleves={eleves} matieres={matieres} periodes={periodesClasse} bareme={configNiveau(niveauSaisie).bareme} noteA={noteA} setNote={setNote} />
           </Pliable>
         )}
 
