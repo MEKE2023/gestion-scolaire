@@ -90,7 +90,7 @@ function envoyerWhatsApp(numero, texte) {
 const nomMat = (s) => s ? `${s.prenoms} ${s.nom} — Matricule : ${s.matricule}` : "—";
 const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 const ANNEES_SCOLAIRES = Array.from({ length: 20 }, (_, i) => `${2026 + i}-${2027 + i}`);
-const NIVEAUX_STANDARDS = ["Petite Section", "Moyenne Section", "Grande Section", "1ère", "2ème", "3ème", "4ème", "5ème", "6ème", "7ème", "8ème", "9ème", "10ème", "11ème", "12ème", "Terminale"];
+const NIVEAUX_STANDARDS = ["Petite Section", "Moyenne Section", "Grande Section", "1ère", "2ème", "3ème", "4ème", "5ème", "6ème", "7ème", "8ème", "9ème", "10ème", "11ème SM", "11ème SE", "12ème SM", "12ème SE", "TSM", "TSE"];
 
 /* ================= Données de démonstration ================= */
 const initClasses = () => ([
@@ -387,6 +387,13 @@ function DicteeVocale({ eleves, matieres, periodes, bareme, noteA, setNote }) {
   );
 }
 
+function ChampNiveau({ valeur, onValider }) {
+  const [txt, setTxt] = React.useState(valeur || "");
+  React.useEffect(() => { setTxt(valeur || ""); }, [valeur]);
+  const valider = () => { const v = txt.trim(); if (v !== (valeur || "")) onValider(v); };
+  return <Input placeholder="Niveau (ex : 1ère)" value={txt} onChange={e => setTxt(e.target.value)} onBlur={valider} onKeyDown={e => { if (e.key === "Enter") { e.target.blur(); } }} style={{ width: 130 }} />;
+}
+
 function Pliable({ titre, children, style, className, defaut = false }) {
   const [ouvert, setOuvert] = useState(defaut);
   return (
@@ -478,7 +485,41 @@ const COMPTA_GROUPES = [
 ];
 
 /* Cycle d'un niveau scolaire : préscolaire, primaire (1ère-6ème), collège (7ème-10ème), lycée (11ème-terminale). */
+/* Analyse le nom d'un niveau : rang (0 = Petite Section … 3 = 1ère … 13 = 11ème, 14 = 12ème, 15 = Terminale) et filière du lycée
+   (SM, SE… pour « 11ème SM », « 12ème SE », « TSM », « Terminale SE »). Renvoie null si le nom n'est pas reconnu. */
+const analyserNiveau = (niveau) => {
+  const n = String(niveau || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  let m = n.match(/^(petite|moyenne|grande)\s*section\s*$/);
+  if (m) return { rang: { petite: 0, moyenne: 1, grande: 2 }[m[1]], filiere: "" };
+  m = n.match(/^(?:terminale|tle)\s*\.?\s*([a-z. \-]*)$/) || n.match(/^t([a-z]{1,3})$/);
+  if (m) return { rang: 15, filiere: (m[1] || "").replace(/[^a-z]/g, "").toUpperCase() };
+  m = n.match(/^(\d{1,2})\s*(?:ere|er|ieme|eme|e)?\s*([a-z. \-]*)$/);
+  if (m) {
+    const k = Number(m[1]); const reste = (m[2] || "").replace(/[^a-z]/g, "");
+    if (k < 1 || k > 12) return null;
+    if (k <= 10) return reste ? null : { rang: k + 2, filiere: "" };
+    return { rang: k + 2, filiere: reste.toUpperCase() };
+  }
+  return null;
+};
+const ORIENTATION = "__ORIENTATION__";
+/* Niveau suivant pour le passage automatique : garde la filière (11ème SM → 12ème SM → TSM ; 11ème SE → 12ème SE → TSE).
+   Renvoie ORIENTATION quand le choix ne peut pas se faire seul (ex : 10ème → 11ème SM ou 11ème SE), null s'il n'y a pas de niveau suivant. */
+const niveauSuivantDe = (niveau, dispo) => {
+  const p = analyserNiveau(niveau);
+  if (!p) { const i = dispo.indexOf(niveau); return i !== -1 && i + 1 < dispo.length ? dispo[i + 1] : null; }
+  const plus = dispo.map(x => ({ n: x, a: analyserNiveau(x) })).filter(x => x.a && x.a.rang > p.rang);
+  if (!plus.length) return null;
+  const rangCible = Math.min(...plus.map(x => x.a.rang));
+  const cand = plus.filter(x => x.a.rang === rangCible);
+  if (p.filiere) { const f = cand.find(x => x.a.filiere === p.filiere) || cand.find(x => !x.a.filiere); return f ? f.n : ORIENTATION; }
+  const g = cand.find(x => !x.a.filiere);
+  return g ? g.n : ORIENTATION;
+};
+
 const cycleDeNiveau = (niveau) => {
+  const an = analyserNiveau(niveau);
+  if (an) return an.rang <= 2 ? "prescolaire" : an.rang <= 8 ? "primaire" : an.rang <= 12 ? "college" : "lycee";
   const n = String(niveau || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
   if (/^(petite|moyenne|grande)\s*section/.test(n)) return "prescolaire";
   if (/^terminale/.test(n)) return "lycee";
@@ -803,10 +844,23 @@ export default function App() {
     if (eleveForm.id) {
       const ancien = students.find(s => s.id === eleveForm.id);
       const changeDeNiveau = ancien && niveauDe(ancien.classeId) !== niveauDe(eleveForm.classeId);
-      if (changeDeNiveau && !window.confirm(`Ce changement fait passer l'élève d'un niveau à un autre (${niveauDe(ancien.classeId)} → ${niveauDe(eleveForm.classeId)}).\n\nSes notes de l'ancien niveau seront définitivement supprimées. Continuer ?`)) return;
       if (changeDeNiveau) {
-        setNotes(prev => prev.filter(n => n.studentId !== eleveForm.id));
-        setConduites(prev => prev.filter(c => c.studentId !== eleveForm.id));
+        // Les notes sont reportées sur les matières de MÊME NOM du nouveau niveau (et les périodes existantes) ; seules les autres sont supprimées, après confirmation.
+        const nAnc = niveauDe(ancien.classeId), nNouv = niveauDe(eleveForm.classeId);
+        const norm = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const corr = {};
+        (matieresConfig[nAnc] || []).forEach(mo => { const mn = (matieresConfig[nNouv] || []).find(m => norm(m.nom) === norm(mo.nom)); if (mn) corr[mo.id] = mn.id; });
+        const perNouv = configNiveau(nNouv).periodes;
+        const notesEleve = notes.filter(n => n.studentId === eleveForm.id);
+        const gardees = notesEleve.filter(n => corr[n.matiereId] && perNouv.includes(n.trimestre)).length;
+        const perdues = notesEleve.length - gardees;
+        let msg = `Ce changement fait passer l'élève d'un niveau à un autre (${nAnc} → ${nNouv}).\n\n`;
+        if (!notesEleve.length) msg += "Il n'a aucune note enregistrée.";
+        else if (!perdues) msg += `Ses ${gardees} note(s) seront reportées sur les matières du même nom du nouveau niveau.`;
+        else msg += `${gardees} note(s) seront reportées sur les matières du même nom.\n${perdues} note(s) n'ont pas de matière ou de période équivalente dans le nouveau niveau et seront SUPPRIMÉES.\n\nPour les conserver, annulez, configurez d'abord les mêmes matières et périodes dans le nouveau niveau (bouton « Copier cette configuration vers d'autres niveaux » dans Classes), puis recommencez.`;
+        if (!window.confirm(msg + "\n\nContinuer ?")) return;
+        setNotes(prev => prev.flatMap(n => n.studentId !== eleveForm.id ? [n] : (corr[n.matiereId] && perNouv.includes(n.trimestre) ? [{ ...n, matiereId: corr[n.matiereId] }] : [])));
+        setConduites(prev => prev.filter(c => c.studentId !== eleveForm.id || perNouv.includes(c.trimestre)));
       }
       setStudents(prev => prev.map(s => s.id === eleveForm.id ? eleveForm : s));
     } else {
@@ -966,6 +1020,38 @@ export default function App() {
     setClasses(prev => [...prev, { id: uid("cl"), nom, niveau: nouvelleClasseNiveau.trim() }]);
     setNouvelleClasseLibelle("");
   };
+  // Change le niveau d'une classe SANS perdre la configuration : matières (mêmes identifiants, donc notes conservées), barème, périodes et frais
+  // sont copiés vers le nouveau niveau s'il n'en a pas encore. L'ancien niveau n'est pas modifié.
+  const changerNiveauClasse = (id, nouveau) => {
+    const c = classes.find(x => x.id === id); if (!c) return;
+    const ancien = c.niveau || c.nom;
+    if (!nouveau || nouveau === ancien) return;
+    setClasses(prev => prev.map(x => x.id === id ? { ...x, niveau: nouveau } : x));
+    setMatieresConfig(prev => (prev[ancien] && prev[ancien].length && !(prev[nouveau] && prev[nouveau].length)) ? { ...prev, [nouveau]: prev[ancien] } : prev);
+    setConfigNiveaux(prev => (prev[ancien] && !prev[nouveau]) ? { ...prev, [nouveau]: prev[ancien] } : prev);
+  };
+  // Sépare les classes de lycée en filières (11ème → 11ème SM / 11ème SE, 12ème → 12ème SM / 12ème SE, Terminale → TSM / TSE)
+  // en conservant matières, notes, barème, périodes et frais. Rien n'est supprimé.
+  const separerFilieres = () => {
+    const detecter = (nom) => /(?:^|[^a-z])T?S\.?M(?![a-z])|sciences?\s*math/i.test(nom) ? "SM" : /(?:^|[^a-z])T?S\.?E(?![a-z])|sciences?\s*exp/i.test(nom) ? "SE" : /(?:^|[^a-z])T?S\.?S(?![a-z])|sciences?\s*soc/i.test(nom) ? "SS" : "";
+    const plan = [];
+    classes.forEach(c => {
+      const ancien = c.niveau || c.nom; const a = analyserNiveau(ancien);
+      if (!a || a.rang < 13 || a.filiere) return;
+      const f = detecter(c.nom); if (!f) return;
+      plan.push({ id: c.id, nom: c.nom, ancien, nouveau: a.rang === 13 ? `11ème ${f}` : a.rang === 14 ? `12ème ${f}` : `T${f}`, nb: students.filter(st => st.classeId === c.id).length });
+    });
+    if (!plan.length) { window.alert("Aucune classe de lycée à séparer : soit les filières sont déjà séparées, soit le nom des classes ne contient pas SM / SE / SS."); return; }
+    if (!window.confirm(`Séparer les filières du lycée :\n\n${plan.map(p => `• ${p.nom} (${p.nb} élève(s)) : niveau « ${p.ancien} » → « ${p.nouveau} »`).join("\n")}\n\nLes matières, notes, barème, périodes et frais sont conservés et copiés vers chaque filière. Rien n'est supprimé.\n\nContinuer ?`)) return;
+    const copierListes = (obj) => { const r = { ...obj }; plan.forEach(p => { if (obj[p.ancien] && obj[p.ancien].length && !(obj[p.nouveau] && obj[p.nouveau].length)) r[p.nouveau] = obj[p.ancien]; }); return r; };
+    const copierConfigs = (obj) => { const r = { ...obj }; plan.forEach(p => { if (obj[p.ancien] && !obj[p.nouveau]) r[p.nouveau] = obj[p.ancien]; }); return r; };
+    setClasses(prev => prev.map(c => { const p = plan.find(x => x.id === c.id); return p ? { ...c, niveau: p.nouveau } : c; }));
+    setMatieresConfig(prev => copierListes(prev));
+    setConfigNiveaux(prev => copierConfigs(prev));
+    // Les années déjà archivées gardent leurs réglages sous le nouveau nom de niveau aussi.
+    setArchives(prev => Object.fromEntries(Object.entries(prev || {}).map(([an, ar]) => [an, { ...ar, matieresConfig: ar && ar.matieresConfig ? copierListes(ar.matieresConfig) : ar && ar.matieresConfig, configNiveaux: ar && ar.configNiveaux ? copierConfigs(ar.configNiveaux) : ar && ar.configNiveaux }])));
+    window.alert("Filières séparées. Ouvrez « Configuration pédagogique et financière par niveau » : chaque filière apparaît maintenant séparément.");
+  };
   const configurerNiveauxStandards = () => {
     const niveauxExistants = new Set(classes.map(c => c.niveau || c.nom));
     const manquants = NIVEAUX_STANDARDS.filter(n => !niveauxExistants.has(n));
@@ -1025,23 +1111,25 @@ export default function App() {
       }));
     } else {
       // Première fois qu'on atteint cette année : on calcule le passage en classe supérieure selon la moyenne annuelle.
+      // La filière du lycée est conservée (11ème SM → 12ème SM → TSM ; 11ème SE → 12ème SE → TSE).
       const niveauxOrdonnes = [];
       classes.forEach(c => { const niv = c.niveau || c.nom; if (!niveauxOrdonnes.includes(niv)) niveauxOrdonnes.push(niv); });
-
-      setStudents(prev => prev.map(s => {
+      const decisions = {}; let aOrienter = 0;
+      students.forEach(s => {
         const cl = classes.find(c => c.id === s.classeId);
-        if (!cl) return s;
+        if (!cl) return;
         const niveauActuel = cl.niveau || cl.nom;
-        const idxNiveau = niveauxOrdonnes.indexOf(niveauActuel);
         const moy = moyenneEleve(s.id, s.classeId, "ANNUEL");
         const admis = moy != null && (moy / (configNiveau(niveauActuel).bareme || 20) * 20) >= 10;
-        if (admis && idxNiveau !== -1 && idxNiveau + 1 < niveauxOrdonnes.length) {
-          const niveauSuivant = niveauxOrdonnes[idxNiveau + 1];
-          const classeSuivante = classes.find(c => (c.niveau || c.nom) === niveauSuivant);
-          if (classeSuivante) return { ...s, classeId: classeSuivante.id };
-        }
-        return s;
-      }));
+        if (!admis) return;
+        const cible = niveauSuivantDe(niveauActuel, niveauxOrdonnes);
+        if (cible === ORIENTATION) { aOrienter++; return; }
+        if (!cible) return;
+        const classeSuivante = classes.find(c => (c.niveau || c.nom) === cible);
+        if (classeSuivante) decisions[s.id] = classeSuivante.id;
+      });
+      setStudents(prev => prev.map(s => decisions[s.id] ? { ...s, classeId: decisions[s.id] } : s));
+      if (aOrienter > 0) window.setTimeout(() => window.alert(`${aOrienter} élève(s) admis n'ont pas pu être placés automatiquement : le choix de la filière est nécessaire (ex : 10ème → 11ème SM ou 11ème SE) ou la classe suivante de leur filière n'existe pas.\n\nIls restent dans leur classe actuelle. Changez leur classe dans le menu Élèves.`), 300);
       // Nouvelle année scolaire : tous les élèves déjà inscrits deviennent "Ancien" (seules les inscriptions à venir seront "Nouveau").
       setStudents(prev => prev.map(s => s.statut === "Ancien" ? s : { ...s, statut: "Ancien" }));
     }
@@ -1692,9 +1780,15 @@ export default function App() {
         <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Classes</div>
         <div style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Ajoutez autant de niveaux que nécessaire — aucune limite. Pour plusieurs sections d'un même niveau (ex : 1ère A, 1ère B, 1ère C), donnez-leur le même "Niveau" — le passage en classe supérieure s'appuiera dessus, pas sur le nom de la classe.</div>
 
+        <Pliable key="pl-Séparer les filières du lycée" titre="Séparer les filières du lycée (11ème SM / SE, 12ème SM / SE, TSM / TSE)">
+          <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Pour vos classes de lycée dont le niveau est « 11ème », « 12ème » ou « Terminale » avec SM, SE (ou SS) dans leur nom : chaque filière devient son propre niveau, avec sa propre configuration. Matières, notes, barème, périodes et frais sont conservés. Le passage automatique gardera la filière.</div>
+          <Btn kind="brass" onClick={separerFilieres}><Check size={13} /> Séparer les filières</Btn>
+        </Pliable>
+
         <Pliable key="pl-Configuration rapide" titre="Configuration rapide">
           <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Crée en un clic les niveaux manquants, dans l'ordre : {NIVEAUX_STANDARDS.join(" → ")}.</div>
-          <Btn kind="brass" onClick={configurerNiveauxStandards}><Plus size={13} /> Configurer les 16 niveaux standards</Btn>
+          <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Au lycée, les filières sont séparées. Le passage automatique garde la filière : 11ème SM → 12ème SM → TSM, et 11ème SE → 12ème SE → TSE. Depuis la 10ème, le choix SM / SE se fait à la main (menu Élèves).</div>
+          <Btn kind="brass" onClick={configurerNiveauxStandards}><Plus size={13} /> Configurer les {NIVEAUX_STANDARDS.length} niveaux standards</Btn>
         </Pliable>
 
         <Pliable key="pl-Année scolaire" titre="Année scolaire">
@@ -1734,7 +1828,7 @@ export default function App() {
           {classes.map(c => (
             <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: `1px solid ${C.line}`, flexWrap: "wrap" }}>
               <div style={{ flex: 1, minWidth: 140, fontWeight: 600 }}>{c.nom}</div>
-              <Input placeholder="Niveau (ex : 1ère)" value={c.niveau || ""} onChange={e => setClasses(prev => prev.map(x => x.id === c.id ? { ...x, niveau: e.target.value } : x))} style={{ width: 130 }} />
+              <ChampNiveau valeur={c.niveau || ""} onValider={(v) => changerNiveauClasse(c.id, v)} />
               <Input placeholder="Cycle (ex : Secondaire)" value={c.cycle || ""} onChange={e => setClasses(prev => prev.map(x => x.id === c.id ? { ...x, cycle: e.target.value } : x))} style={{ width: 150 }} />
               <span style={{ fontSize: 11, color: C.textSoft }}>{classStats(c.id).total} élève(s)</span>
               <Btn kind="ghost" onClick={() => setClasseSelectionnee(c.id)}>Voir la liste</Btn>
