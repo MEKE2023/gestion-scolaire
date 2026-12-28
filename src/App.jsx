@@ -20,10 +20,19 @@ const FONTS = (
     @media print {
       .no-print{display:none !important}
       @page{margin:0}
-      body{margin:0}
-      .print-area{position:absolute;top:0;left:0;width:100%;box-sizing:border-box;padding:14mm !important}
-      .print-area *{box-sizing:border-box}
+      html,body{margin:0;background:#fff !important}
+      .app-shell{display:block !important;background:#fff !important;min-height:0 !important}
+      .app-contenu{padding:0 !important;overflow:visible !important}
+      .print-area{position:absolute;top:0;left:0;width:100%;box-sizing:border-box;padding:12mm 13mm !important;margin:0 !important;background:#fff !important;border:none !important;border-radius:0 !important;box-shadow:none !important;overflow:visible !important;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+      .print-area *, .print-page *{box-sizing:border-box}
+      .print-page{padding:12mm 13mm;box-sizing:border-box;margin:0 !important;background:#fff}
       .print-area table, .print-area th, .print-area td{border-collapse:collapse !important}
+      thead{display:table-header-group}
+      tr, .insecable{break-inside:avoid;page-break-inside:avoid}
+      .bulletin{background:#fff !important;border:none !important;padding:0 !important;margin:0 !important;box-shadow:none !important}
+      .print-area input, .print-area textarea, .print-page input, .print-page textarea{border-color:transparent !important;background:transparent !important;resize:none !important;color:#000 !important}
+      input::-webkit-inner-spin-button, input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+      textarea::placeholder{color:transparent !important}
     }
   `}</style>
 );
@@ -72,7 +81,7 @@ function analyserNotesMultiplesVocal(texte, matieres) {
 
 
 
-const uid = (p) => p + Math.random().toString(36).slice(2, 8);
+const uid = (p) => p + Math.random().toString(36).slice(2, 12);
 
 function envoyerWhatsApp(numero, texte) {
   // On ouvre la fenêtre immédiatement au clic (avant toute boîte de dialogue) pour que le navigateur
@@ -84,7 +93,7 @@ function envoyerWhatsApp(numero, texte) {
   if (!propre) { window.alert("Aucun numéro valide saisi — envoi annulé."); if (fenetre) fenetre.close(); return; }
   const numeroFinal = propre.startsWith("+") ? propre.replace("+", "") : (propre.startsWith("224") ? propre : `224${propre.replace(/^0/, "")}`);
   const url = `https://wa.me/${numeroFinal}?text=${encodeURIComponent(texte)}`;
-  if (fenetre) fenetre.location.href = url;
+  if (fenetre) { try { fenetre.opener = null; } catch (e) {} fenetre.location.href = url; }
   else window.open(url, "_blank"); // filet de sécurité si l'ouverture initiale a échoué
 }
 const nomMat = (s) => s ? `${s.prenoms} ${s.nom} — Matricule : ${s.matricule}` : "—";
@@ -387,11 +396,134 @@ function DicteeVocale({ eleves, matieres, periodes, bareme, noteA, setNote }) {
   );
 }
 
-function ChampNiveau({ valeur, onValider }) {
+/* Champ dont la valeur n'est prise en compte qu'à la sortie (ou avec Entrée) : évite qu'un nom à moitié tapé ne modifie les données.
+   onValider peut renvoyer false pour refuser la valeur : l'ancienne est alors remise. */
+function ChampValide({ valeur, onValider, ...reste }) {
   const [txt, setTxt] = React.useState(valeur || "");
   React.useEffect(() => { setTxt(valeur || ""); }, [valeur]);
-  const valider = () => { const v = txt.trim(); if (v !== (valeur || "")) onValider(v); };
-  return <Input placeholder="Niveau (ex : 1ère)" value={txt} onChange={e => setTxt(e.target.value)} onBlur={valider} onKeyDown={e => { if (e.key === "Enter") { e.target.blur(); } }} style={{ width: 130 }} />;
+  const valider = () => { const v = txt.trim(); if (v === (valeur || "")) { setTxt(valeur || ""); return; } if (onValider(v) === false) setTxt(valeur || ""); };
+  return <Input {...reste} value={txt} onChange={e => setTxt(e.target.value)} onBlur={valider} onKeyDown={e => { if (e.key === "Enter") e.target.blur(); if (e.key === "Escape") setTxt(valeur || ""); }} />;
+}
+/* En-tête officiel commun aux documents imprimés. */
+function EnTeteDoc({ config, titre, sousTitre }) {
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
+        <div style={{ fontSize: 11, lineHeight: 1.6, fontWeight: 700, flex: 1 }}>
+          <div>{config.etablissement}</div>
+          {config.etablissementAdresse && <div>{config.etablissementAdresse}</div>}
+          {config.etablissementTels && <div>TÉLS : {config.etablissementTels}</div>}
+          {(config.ire || config.dpe) && <div>{[config.ire && `IRE : ${config.ire}`, config.dpe && `DPE : ${config.dpe}`].filter(Boolean).join(" · ")}</div>}
+        </div>
+        <div style={{ width: 56, height: 56, borderRadius: "50%", border: `2px solid ${C.brass}`, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+          {config.logo ? <img src={config.logo} alt="Logo" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <GraduationCap size={24} color={C.brass} />}
+        </div>
+        <div style={{ fontSize: 11, lineHeight: 1.6, fontWeight: 700, textAlign: "right", flex: 1 }}>
+          <div>RÉPUBLIQUE DE GUINÉE</div>
+          <div style={{ fontWeight: 400, fontSize: 10.5 }}>Travail – Justice – Solidarité</div>
+          <div style={{ fontWeight: 400, fontSize: 10.5 }}>Année scolaire : {config.anneeScolaire}</div>
+        </div>
+      </div>
+      <div className="f-display" style={{ textAlign: "center", fontWeight: 700, fontSize: 19, color: C.text, margin: "12px 0 2px", textTransform: "uppercase" }}>{titre}</div>
+      {sousTitre && <div style={{ textAlign: "center", fontSize: 12.5, fontWeight: 700 }}>{sousTitre}</div>}
+    </div>
+  );
+}
+/* Aperçu d'un import de fiches Excel : rien n'est enregistré tant que l'utilisateur n'a pas confirmé. */
+function ApercuImport({ fichiers, onValider, onAnnuler }) {
+  const bons = fichiers.filter(f => f.analyse);
+  const nb = (k) => bons.reduce((t, f) => t + f.analyse[k].length, 0);
+  const nouvelles = nb("nouvelles"), differentes = nb("differentes");
+  const Liste = ({ titre, lignes, couleur }) => lignes.length > 0 && (
+    <details style={{ marginTop: 6 }} open={lignes.length <= 6}>
+      <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 700, color: couleur }}>{titre} ({lignes.length})</summary>
+      <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 11.5, color: C.text, maxHeight: 190, overflowY: "auto" }}>{lignes.map((l, i) => <li key={i}>{l}</li>)}</ul>
+    </details>
+  );
+  return (
+    <Card className="no-print" style={{ border: `2px solid ${C.brass}`, background: "#fff" }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2 }}>Vérifiez avant d'enregistrer</div>
+      <div style={{ fontSize: 12, color: C.textSoft, marginBottom: 10 }}>Rien n'est encore enregistré. Les cases vides du fichier n'effacent jamais une note existante.</div>
+      {fichiers.map((f, i) => (
+        <div key={i} style={{ borderTop: `1px solid ${C.line}`, padding: "10px 0" }}>
+          <div style={{ fontSize: 11, color: C.textSoft }}>{f.nom}</div>
+          {f.erreur ? <div style={{ color: C.rose, fontWeight: 700, fontSize: 12.5, marginTop: 2 }}>Non importé : {f.erreur}</div> : (<>
+            <div style={{ fontWeight: 700, fontSize: 14, margin: "2px 0 6px" }}>{f.analyse.classe.nom} — {f.analyse.periode} <span style={{ fontWeight: 400, fontSize: 12, color: C.textSoft }}>· {f.analyse.nbEleves} élève(s) avec notes · sur {f.analyse.bareme}</span></div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <Pill_ text={`${f.analyse.nouvelles.length} nouvelle(s)`} color={C.sage} bg={C.sageSoft} />
+              {f.analyse.identiques > 0 && <Pill_ text={`${f.analyse.identiques} déjà enregistrée(s)`} color={C.textSoft} bg={C.paper} />}
+              {f.analyse.differentes.length > 0 && <Pill_ text={`${f.analyse.differentes.length} différente(s) de la base`} color={C.brass} bg={C.brassSoft} />}
+              {f.analyse.refusees.length > 0 && <Pill_ text={`${f.analyse.refusees.length} refusée(s)`} color={C.rose} bg={C.roseSoft} />}
+              {f.analyse.inconnus.length > 0 && <Pill_ text={`${f.analyse.inconnus.length} élève(s) non reconnu(s)`} color={C.rose} bg={C.roseSoft} />}
+            </div>
+            {f.analyse.avertissements.map((a, k) => <div key={k} style={{ fontSize: 12, color: C.brass, fontWeight: 600, marginTop: 6 }}>⚠️ {a}</div>)}
+            <Liste titre="Notes refusées" couleur={C.rose} lignes={f.analyse.refusees} />
+            <Liste titre="Élèves non reconnus (lignes ignorées)" couleur={C.rose} lignes={f.analyse.inconnus} />
+            <Liste titre="Notes différentes de celles déjà enregistrées" couleur={C.brass} lignes={f.analyse.differentes.map(d => `${d.nomE} — ${d.nomM} : ${d.avant} → ${d.note}`)} />
+          </>)}
+        </div>
+      ))}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", borderTop: `1px solid ${C.line}`, paddingTop: 12 }}>
+        {nouvelles + differentes > 0 && <Btn onClick={() => onValider(true)}><Check size={13} /> {differentes ? `Enregistrer tout (${nouvelles} nouvelle(s), ${differentes} remplacée(s))` : `Enregistrer les ${nouvelles} note(s)`}</Btn>}
+        {differentes > 0 && nouvelles > 0 && <Btn kind="brass" onClick={() => onValider(false)}>Seulement les {nouvelles} nouvelle(s)</Btn>}
+        {nouvelles + differentes === 0 && <div style={{ fontSize: 12.5, fontWeight: 700, alignSelf: "center" }}>Aucune note à enregistrer.</div>}
+        <Btn kind="ghost" onClick={onAnnuler}><X size={13} /> Annuler</Btn>
+      </div>
+    </Card>
+  );
+}
+/* Sauvegarde complète dans un fichier, et restauration. */
+function BlocSauvegarde({ etat, onTelecharger, onRestaurer, onAlleger }) {
+  const infos = React.useMemo(() => {
+    const photos = etat.students.filter(s => s.photo).length, lourdes = etat.students.filter(s => s.photo && s.photo.length > 60000).length + (etat.config.logo && etat.config.logo.length > 150000 ? 1 : 0);
+    return { ko: Math.round(JSON.stringify(etat).length / 1024), photos, lourdes };
+  }, [etat.students, etat.config, etat.notes, etat.paiements, etat.archives, etat.corbeille]);
+  let derniere = null; try { derniere = localStorage.getItem("cahier-derniere-sauvegarde"); } catch (e) {}
+  return (
+    <div>
+      <div style={{ fontSize: 12, color: C.textSoft, marginBottom: 10, lineHeight: 1.5 }}>Le fichier contient toute l'école : élèves, notes, paiements, dépenses, années archivées et corbeille. Gardez-le sur une clé USB ou dans votre e-mail, et refaites-le chaque semaine. Il contient des informations privées : ne le partagez pas.</div>
+      <div style={{ fontSize: 12, marginBottom: 10 }}>Dernière sauvegarde depuis cet appareil : <b>{derniere || "jamais"}</b> · Taille de la base : <b>{infos.ko > 1024 ? `${(infos.ko / 1024).toFixed(1)} Mo` : `${infos.ko} Ko`}</b></div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <Btn onClick={onTelecharger}><Download size={13} /> Télécharger une sauvegarde complète</Btn>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8, border: `1px solid ${C.line}`, background: "#fff", fontSize: 12.5, fontWeight: 700, color: C.rose, cursor: "pointer" }}>
+          <Download size={13} style={{ transform: "rotate(180deg)" }} /> Restaurer depuis un fichier
+          <input type="file" accept=".json,application/json" style={{ display: "none" }} onChange={e => { const f = e.target.files[0]; e.target.value = ""; if (f) onRestaurer(f); }} />
+        </label>
+        {infos.lourdes > 0 && <Btn kind="brass" onClick={onAlleger}><Camera size={13} /> Alléger {infos.lourdes} image(s) trop lourde(s)</Btn>}
+      </div>
+      {infos.lourdes > 0 && <div style={{ fontSize: 11.5, color: C.brass, marginTop: 8, fontWeight: 600 }}>Des photos en taille réelle ralentissent chaque enregistrement. Les alléger garde une image nette sur les documents.</div>}
+    </div>
+  );
+}
+
+/* ================= Mot de passe de la comptabilité : seule une empreinte est gardée dans la base, jamais le mot de passe ================= */
+const MDP_CONNU = "compta2026"; // ancien mot de passe d'origine : il a été public, l'application oblige à le remplacer
+const chiffrementPossible = () => typeof crypto !== "undefined" && !!crypto.subtle;
+const empreinteMdp = async (mdp, sel, tours = 210000) => {
+  const b64 = (u) => btoa(String.fromCharCode(...new Uint8Array(u)));
+  const s = sel ? Uint8Array.from(atob(sel), c => c.charCodeAt(0)) : crypto.getRandomValues(new Uint8Array(16));
+  const cle = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(mdp).normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
+  return { sel: b64(s), hache: b64(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: s, iterations: tours }, cle, 256)), tours };
+};
+function FormMotDePasse({ avecAncien, onValider, bouton = "Enregistrer le nouveau mot de passe" }) {
+  const [ancien, setAncien] = React.useState(""), [n1, setN1] = React.useState(""), [n2, setN2] = React.useState(""), [msg, setMsg] = React.useState("");
+  const valider = async () => {
+    if (n1.length < 8) return setMsg("Choisissez au moins 8 caractères.");
+    if (sansAccent(n1).includes("compta2026") || /^(\d)\1+$/.test(n1) || n1 === "12345678") return setMsg("Ce mot de passe est trop facile à deviner.");
+    if (n1 !== n2) return setMsg("Les deux mots de passe ne sont pas identiques.");
+    const r = await onValider(n1, ancien); if (r !== true) return setMsg(r || "Refusé.");
+    setAncien(""); setN1(""); setN2(""); setMsg("✔ Mot de passe changé.");
+  };
+  const champ = { width: "100%", marginBottom: 8, boxSizing: "border-box" };
+  return (
+    <div>
+      {avecAncien && <Input type="password" autoComplete="off" placeholder="Mot de passe actuel" value={ancien} onChange={e => { setAncien(e.target.value); setMsg(""); }} style={champ} />}
+      <Input type="password" autoComplete="new-password" placeholder="Nouveau mot de passe (8 caractères ou plus)" value={n1} onChange={e => { setN1(e.target.value); setMsg(""); }} style={champ} />
+      <Input type="password" autoComplete="new-password" placeholder="Répétez le nouveau mot de passe" value={n2} onChange={e => { setN2(e.target.value); setMsg(""); }} onKeyDown={e => e.key === "Enter" && valider()} style={champ} />
+      {msg && <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: msg.startsWith("✔") ? C.sage : C.rose }}>{msg}</div>}
+      <Btn onClick={valider} style={{ width: "100%", justifyContent: "center" }}><Lock size={13} /> {bouton}</Btn>
+    </div>
+  );
 }
 
 function Pliable({ titre, children, style, className, defaut = false }) {
@@ -427,46 +559,319 @@ function Btn({ children, onClick, kind = "primary", style, type = "button", clas
     }}>{children}</button>
   );
 }
-function Th({ children, onClick, sortable }) {
+function Th({ children, onClick, sortable, ...reste }) {
   return (
-    <th onClick={onClick} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: C.textSoft, fontWeight: 700, borderBottom: `1px solid ${C.line}`, cursor: sortable ? "pointer" : "default", userSelect: "none" }}>
-      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>{children}{sortable && <ArrowUpDown size={11} />}</span>
+    <th {...reste} onClick={onClick} style={{ textAlign: "left", padding: "8px 10px", fontSize: 11, color: C.textSoft, fontWeight: 700, borderBottom: `1px solid ${C.line}`, cursor: sortable ? "pointer" : "default", userSelect: "none" }}>
+      <span style={{ display: "flex", alignItems: "center", gap: 4 }}>{children}{sortable && <ArrowUpDown size={11} className="no-print" />}</span>
     </th>
   );
 }
-function Td({ children, style }) { return <td style={{ padding: "8px 10px", fontSize: 12.5, color: C.text, borderBottom: `1px solid ${C.line}`, ...style }}>{children}</td>; }
+function Td({ children, style, ...reste }) { return <td {...reste} style={{ padding: "8px 10px", fontSize: 12.5, color: C.text, borderBottom: `1px solid ${C.line}`, ...style }}>{children}</td>; }
 function Pill_({ text, color, bg }) { return <span style={{ background: bg, color, borderRadius: 999, padding: "3px 10px", fontSize: 11, fontWeight: 700 }}>{text}</span>; }
 
 function exportCSV(filename, headers, rows) {
   const csv = [headers.join(";"), ...rows.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";"))].join("\n");
-  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
-  document.body.removeChild(a); URL.revokeObjectURL(url);
+  telecharger(filename, "\uFEFF" + csv, "text/csv;charset=utf-8;");
 }
 
 function parseCSV(text) {
-  const clean = text.replace(/^\uFEFF/, "");
-  const lignes = clean.split(/\r?\n/).filter(l => l.trim().length);
-  return lignes.map(ligne => {
-    const cellules = []; let cellule = ""; let dansGuillemets = false;
-    for (let i = 0; i < ligne.length; i++) {
-      const c = ligne[i];
-      if (dansGuillemets) {
-        if (c === '"' && ligne[i + 1] === '"') { cellule += '"'; i++; }
-        else if (c === '"') dansGuillemets = false;
-        else cellule += c;
-      } else {
-        if (c === '"') dansGuillemets = true;
-        else if (c === ";") { cellules.push(cellule); cellule = ""; }
-        else cellule += c;
-      }
-    }
-    cellules.push(cellule);
-    return cellules;
+  // Séparateur reconnu automatiquement (; , ou tabulation) ; les cellules entre guillemets peuvent contenir des retours à la ligne.
+  const clean = String(text).replace(/^\uFEFF/, "").replace(/^sep=.\r?\n/i, ""); const tete = clean.split(/\r?\n/, 1)[0] || "";
+  const compte = (c) => tete.split(c).length; const sep = [";", "\t", ","].reduce((a, c) => compte(c) > compte(a) ? c : a, ";");
+  const lignes = []; let ligne = [], cellule = "", dans = false;
+  const finLigne = () => { ligne.push(cellule); cellule = ""; if (ligne.some(v => v.trim())) lignes.push(ligne); ligne = []; };
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean[i];
+    if (dans) { if (c === '"' && clean[i + 1] === '"') { cellule += '"'; i++; } else if (c === '"') dans = false; else cellule += c; }
+    else if (c === '"') dans = true; else if (c === sep) { ligne.push(cellule); cellule = ""; } else if (c === "\n") finLigne(); else if (c !== "\r") cellule += c;
+  }
+  finLigne();
+  return lignes;
+}
+
+/* ================= Index en mémoire (rapidité) =================
+   Chaque liste n'est parcourue qu'une fois tant qu'elle n'a pas changé : bulletins, classements et grilles restent rapides même avec des milliers de notes. */
+const cacheIndex = new WeakMap();
+const indexer = (liste, nom, fabriquer) => {
+  let c = cacheIndex.get(liste); if (!c) { c = {}; cacheIndex.set(liste, c); }
+  return c[nom] || (c[nom] = fabriquer(liste));
+};
+const cleNote = (studentId, matiereId, trimestre) => `${studentId}|${matiereId}|${trimestre}`;
+const indexNotes = (notes) => indexer(notes, "notes", l => { const m = new Map(); l.forEach(n => { const k = cleNote(n.studentId, n.matiereId, n.trimestre); if (!m.has(k)) m.set(k, n); }); return m; });
+const valeurNote = (notes, studentId, matiereId, trimestre) => { const n = indexNotes(notes).get(cleNote(studentId, matiereId, trimestre)); return n && n.note != null ? n.note : null; };
+const indexParId = (liste) => indexer(liste, "id", l => { const m = new Map(); l.forEach(x => { if (!m.has(x.id)) m.set(x.id, x); }); return m; });
+const indexPaiements = (paiements) => indexer(paiements, "eleve", l => { const m = new Map(); l.forEach(p => m.set(p.studentId, (m.get(p.studentId) || 0) + Number(p.montant || 0))); return m; });
+// Pour trier : espaces en trop retirés, apostrophe ignorée (« M'mah » se classe comme « Mmah », après « Mamadou » et avant « Moussa »).
+const nomPropre = (t) => String(t || "").replace(/['’‘`´ʼ]/g, "").replace(/-/g, " ").trim().replace(/\s+/g, " ");
+/* Efface les erreurs d'arrondi de l'ordinateur : sans cela, deux élèves à moyenne exactement égale pouvaient recevoir deux rangs différents.
+   Moyenne d'une matière : 11 décimales (étape intermédiaire) ; moyenne générale : 8 décimales. */
+const arrondir = (x, n) => Math.round(x * n) / n;
+const moyenneMatiere = (x) => arrondir(x, 1e11);
+const moyenneJuste = (x) => arrondir(x, 1e8);
+const parPrenoms = (a, b) => nomPropre(a.prenoms).localeCompare(nomPropre(b.prenoms), "fr") || nomPropre(a.nom).localeCompare(nomPropre(b.nom), "fr");
+/* Classement : meilleure moyenne d'abord ; à égalité, ou sans moyenne (en fin de liste), par prénoms de A à Z. */
+const parMoyenne = (a, b) => a.moyenne == null || b.moyenne == null ? (a.moyenne == null ? 1 : 0) - (b.moyenne == null ? 1 : 0) || parPrenoms(a.student, b.student) : b.moyenne - a.moyenne || parPrenoms(a.student, b.student);
+const sansAccent = (t) => String(t == null ? "" : t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+const dateFr = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d.split("-").reverse().join("/") : (d || "");
+
+/* ================= Photos : réduites avant enregistrement (sinon la base devient lourde et lente) ================= */
+const reduireImage = (source, cote, type = "image/jpeg") => new Promise((ok, ko) => {
+  const im = new Image();
+  im.onload = () => {
+    const k = Math.min(1, cote / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+    const x = c.getContext("2d"); if (type === "image/jpeg") { x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); }
+    x.drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL(type, 0.82));
+  };
+  im.onerror = () => ko(new Error("Image illisible"));
+  im.src = source;
+});
+const lireImage = async (fichier, cote, type) => { const url = URL.createObjectURL(fichier); try { return await reduireImage(url, cote, type); } finally { URL.revokeObjectURL(url); } };
+
+/* ================= Lecture d'un fichier texte (CSV) : UTF-8, sinon l'encodage habituel d'Excel en français ================= */
+const lireTexteFichier = async (fichier) => {
+  const octets = await fichier.arrayBuffer();
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(octets); } catch (e) { return new TextDecoder("windows-1252").decode(octets); }
+};
+const telecharger = (nom, contenu, type) => {
+  const url = URL.createObjectURL(new Blob([contenu], { type }));
+  const a = document.createElement("a"); a.href = url; a.download = nom.replace(/[\\/:*?"<>|]+/g, "-"); document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+};
+
+/* ================= Excel (.xlsx) sans bibliothèque externe ================= */
+const TABLE_CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (o) => { let c = 0xFFFFFFFF; for (let i = 0; i < o.length; i++) c = TABLE_CRC[(c ^ o[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function creerZip(fichiers) {
+  const enc = new TextEncoder(); const morceaux = []; const centrale = []; let pos = 0;
+  Object.entries(fichiers).forEach(([nom, texte]) => {
+    const n = enc.encode(nom), d = enc.encode(texte), crc = crc32(d);
+    const tete = new DataView(new ArrayBuffer(30));
+    tete.setUint32(0, 0x04034b50, true); tete.setUint16(4, 20, true); tete.setUint16(6, 0x0800, true); tete.setUint16(12, 0x21, true);
+    tete.setUint32(14, crc, true); tete.setUint32(18, d.length, true); tete.setUint32(22, d.length, true); tete.setUint16(26, n.length, true);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(14, 0x21, true);
+    c.setUint32(16, crc, true); c.setUint32(20, d.length, true); c.setUint32(24, d.length, true); c.setUint16(28, n.length, true); c.setUint32(42, pos, true);
+    morceaux.push(tete.buffer, n, d); centrale.push(c.buffer, n); pos += 30 + n.length + d.length;
+  });
+  const taille = centrale.reduce((s, x) => s + x.byteLength, 0); const nb = Object.keys(fichiers).length;
+  const fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, nb, true); fin.setUint16(10, nb, true); fin.setUint32(12, taille, true); fin.setUint32(16, pos, true);
+  return new Blob([...morceaux, ...centrale, fin.buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+async function ouvrirZip(tampon) {
+  const v = new DataView(tampon), o = new Uint8Array(tampon);
+  let f = o.length - 22; while (f >= 0 && v.getUint32(f, true) !== 0x06054b50) f--;
+  if (f < 0) throw new Error("Fichier Excel illisible ou incomplet.");
+  const nb = v.getUint16(f + 10, true); let p = v.getUint32(f + 16, true); const entrees = {}; const dec = new TextDecoder();
+  for (let i = 0; i < nb; i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error("Fichier Excel illisible ou incomplet.");
+    const lN = v.getUint16(p + 28, true), lX = v.getUint16(p + 30, true), lC = v.getUint16(p + 32, true);
+    entrees[dec.decode(o.subarray(p + 46, p + 46 + lN))] = { methode: v.getUint16(p + 10, true), comp: v.getUint32(p + 20, true), brut: v.getUint32(p + 24, true), pos: v.getUint32(p + 42, true) };
+    p += 46 + lN + lX + lC;
+  }
+  return {
+    noms: Object.keys(entrees),
+    texte: async (nom) => {
+      const e = entrees[nom]; if (!e) return null;
+      if (e.brut > 60e6) throw new Error("Fichier Excel trop volumineux.");
+      const d = e.pos + 30 + v.getUint16(e.pos + 26, true) + v.getUint16(e.pos + 28, true);
+      const brut = o.subarray(d, d + e.comp);
+      if (e.methode === 0) return dec.decode(brut);
+      if (e.methode !== 8) throw new Error("Compression Excel non prise en charge.");
+      if (typeof DecompressionStream === "undefined") throw new Error("Navigateur trop ancien : mettez Google Chrome à jour pour importer un fichier Excel.");
+      return await new Response(new Blob([brut]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    },
+  };
+}
+const lettreCol = (i) => { let s = ""; i++; while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = (i - 1 - r) / 26; } return s; };
+const numeroCol = (l) => { let n = 0; for (const c of l) n = n * 26 + c.charCodeAt(0) - 64; return n - 1; };
+const xml = (t) => String(t == null ? "" : t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/* Lit un classeur .xlsx (Excel, LibreOffice, Google Sheets, WPS) et renvoie ses feuilles sous forme de tableaux de valeurs. */
+async function lireClasseur(tampon) {
+  const o = new Uint8Array(tampon.slice(0, 8));
+  if (o[0] === 0xD0 && o[1] === 0xCF) throw new Error("Ancien format .xls ou fichier protégé par un mot de passe. Dans Excel : Fichier → Enregistrer sous → « Classeur Excel (*.xlsx) », sans mot de passe.");
+  if (o[0] !== 0x50 || o[1] !== 0x4B) throw new Error("Ce fichier n'est pas un classeur Excel (.xlsx).");
+  const zip = await ouvrirZip(tampon);
+  const dom = async (nom) => { const t = await zip.texte(nom); if (t == null) return null; const d = new DOMParser().parseFromString(t, "application/xml"); if (d.getElementsByTagName("parsererror").length) throw new Error("Fichier Excel endommagé."); return d; };
+  const tous = (n, balise) => Array.from(n.getElementsByTagNameNS("*", balise));
+  const wb = await dom("xl/workbook.xml"); if (!wb) throw new Error("Ce fichier n'est pas un classeur Excel (.xlsx).");
+  const rels = {}; const r = await dom("xl/_rels/workbook.xml.rels"); if (r) tous(r, "Relationship").forEach(x => { rels[x.getAttribute("Id")] = x.getAttribute("Target"); });
+  const partagees = []; const ss = await dom("xl/sharedStrings.xml");
+  const texteDe = (n) => tous(n, "t").filter(t => { for (let q = t.parentNode; q && q !== n; q = q.parentNode) if (q.localName === "rPh") return false; return true; }).map(t => t.textContent).join("");
+  if (ss) tous(ss, "si").forEach(si => partagees.push(texteDe(si)));
+  const feuilles = [];
+  for (const s of tous(wb, "sheet")) {
+    const id = s.getAttribute("r:id") || s.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") || s.getAttributeNS("http://purl.oclc.org/ooxml/officeDocument/relationships", "id");
+    const cible = rels[id]; if (!cible) continue;
+    const d = await dom(cible.startsWith("/") ? cible.slice(1) : "xl/" + cible.replace(/^\.\//, "")); if (!d) continue;
+    const grille = []; let ligneAuto = 0;
+    tous(d, "row").forEach(row => {
+      const li = row.getAttribute("r") ? Number(row.getAttribute("r")) - 1 : ligneAuto; ligneAuto = li + 1; if (li > 5000) return;
+      const cells = []; let colAuto = 0;
+      tous(row, "c").forEach(c => {
+        const ref = c.getAttribute("r"); const ci = ref ? numeroCol(ref.replace(/\d+/g, "")) : colAuto; colAuto = ci + 1; if (ci > 300) return;
+        const t = c.getAttribute("t"); const v = tous(c, "v")[0];
+        let val = "";
+        if (t === "inlineStr") val = texteDe(c); else if (t === "s") val = v ? (partagees[Number(v.textContent)] ?? "") : ""; else if (t === "str") val = v ? v.textContent : "";
+        else if (t === "e" || t === "b") val = ""; else if (v && v.textContent !== "") { const n = Number(v.textContent); val = Number.isFinite(n) ? n : v.textContent; }
+        cells[ci] = val;
+      });
+      grille[li] = cells;
+    });
+    for (let i = 0; i < grille.length; i++) { const l = grille[i] || []; grille[i] = Array.from({ length: l.length }, (_, k) => l[k] ?? ""); }
+    feuilles.push({ nom: s.getAttribute("name"), grille });
+  }
+  return feuilles;
+}
+
+/* ----- Fiche de notes Excel : une classe, une période, tous les élèves en lignes, toutes les matières en colonnes ----- */
+const MARQUE_FICHE = "CARMEL-NOTES-1";
+function construireFicheExcel({ config, classe, periode, bareme, matieres, eleves, noteDe }) {
+  // Colonnes : A = code élève (masquée), B = N°, C = Prénoms et Nom, D = Matricule, E… = matières. Ligne 8 (masquée) : identifiants de la classe, de la période et des matières.
+  const nb = matieres.length, derniere = lettreCol(3 + nb), L_INFO = 8, L_TETE = 9, L_COEF = 10, L1 = 11;
+  const texte = (ref, t, s) => `<c r="${ref}" s="${s}" t="inlineStr"><is><t>${xml(t)}</t></is></c>`;
+  const vide = (ref, s) => `<c r="${ref}" s="${s}"/>`;
+  const ligne = (n, cells, ht, plus = "") => `<row r="${n}"${ht ? ` ht="${ht}" customHeight="1"` : ""}${plus}>${cells}</row>`;
+  const milieu = 3 + Math.max(1, Math.ceil(nb / 2)); // début du bloc de droite
+  const cD = lettreCol(Math.min(milieu, 3 + nb));
+  const fusions = []; const lignes = [];
+  const gauche = [config.etablissement, config.etablissementAdresse, config.etablissementTels ? `TÉLS : ${config.etablissementTels}` : "", [config.ire && `IRE : ${config.ire}`, config.dpe && `DPE : ${config.dpe}`].filter(Boolean).join("   ")];
+  const droite = ["RÉPUBLIQUE DE GUINÉE", "Travail – Justice – Solidarité", `Année scolaire : ${config.anneeScolaire}`, ""];
+  const finG = lettreCol(Math.min(milieu, 3 + nb) - 1);
+  for (let i = 0; i < 4; i++) {
+    const deuxBlocs = nb >= 2;
+    lignes.push(ligne(i + 1, texte(`B${i + 1}`, gauche[i], i === 0 ? 2 : 3) + (deuxBlocs ? texte(`${cD}${i + 1}`, droite[i], i === 0 ? 4 : 5) : ""), i === 0 ? 18 : 14));
+    if (deuxBlocs) { fusions.push(`B${i + 1}:${finG}${i + 1}`); if (cD !== derniere) fusions.push(`${cD}${i + 1}:${derniere}${i + 1}`); } else fusions.push(`B${i + 1}:${derniere}${i + 1}`);
+  }
+  lignes.push(ligne(5, texte("B5", "FICHE DE NOTES", 1), 30)); fusions.push(`B5:${derniere}5`);
+  lignes.push(ligne(6, texte("B6", `Classe : ${classe.nom}     —     Période : ${periode}     —     Notes sur ${bareme}`, 6), 20)); fusions.push(`B6:${derniere}6`);
+  lignes.push(ligne(7, texte("B7", `Écrivez seulement dans les cases blanches, avec une virgule pour les demi-points (ex : 12,5). Laissez vide si l'élève n'a pas de note. Ensuite : Saisie de notes → Importer une fiche Excel remplie.`, 7), 26)); fusions.push(`B7:${derniere}7`);
+  lignes.push(ligne(L_INFO, texte(`A${L_INFO}`, MARQUE_FICHE, 0) + texte(`B${L_INFO}`, classe.id, 0) + texte(`C${L_INFO}`, periode, 0) + texte(`D${L_INFO}`, config.anneeScolaire, 0) + matieres.map((m, i) => texte(`${lettreCol(4 + i)}${L_INFO}`, m.id, 0)).join(""), 0, ' hidden="1"'));
+  lignes.push(ligne(L_TETE, texte(`A${L_TETE}`, "Code", 8) + texte(`B${L_TETE}`, "N°", 8) + texte(`C${L_TETE}`, "PRÉNOMS ET NOM", 9) + texte(`D${L_TETE}`, "MATRICULE", 8) + matieres.map((m, i) => texte(`${lettreCol(4 + i)}${L_TETE}`, m.nom, 8)).join(""), matieres.some(m => String(m.nom).length > 11) ? 34 : 24));
+  lignes.push(ligne(L_COEF, vide(`A${L_COEF}`, 10) + vide(`B${L_COEF}`, 10) + vide(`C${L_COEF}`, 10) + vide(`D${L_COEF}`, 10) + matieres.map((m, i) => texte(`${lettreCol(4 + i)}${L_COEF}`, `coef ${m.coef}`, 10)).join(""), 14));
+  eleves.forEach((e, i) => {
+    const n = L1 + i, z = i % 2 ? 1 : 0;
+    lignes.push(ligne(n, texte(`A${n}`, e.id, 0) + `<c r="B${n}" s="${11 + z}"><v>${i + 1}</v></c>` + texte(`C${n}`, `${e.prenoms} ${e.nom}`, 13 + z) + texte(`D${n}`, e.matricule || "", 11 + z)
+      + matieres.map((m, k) => { const v = noteDe ? noteDe(e.id, m.id) : null; const ref = `${lettreCol(4 + k)}${n}`; return v != null ? `<c r="${ref}" s="15"><v>${v}</v></c>` : vide(ref, 15); }).join(""), 21));
+  });
+  const nFin = L1 + Math.max(eleves.length, 1) - 1; const zone = `E${L1}:${derniere}${nFin}`;
+  const largeurNom = Math.min(42, Math.max(24, ...eleves.map(e => `${e.prenoms} ${e.nom}`.length + 3)));
+  const largeurMat = (m) => Math.min(20, Math.max(8.5, ...String(m.nom).split(/\s+/).map(x => x.length * 1.18 + 2))).toFixed(2); // le mot le plus long tient sans être coupé
+  const nomFeuille = (`${classe.nom} - ${periode}`).replace(/[[\]:*?/\\]/g, " ").slice(0, 31).replace(/^'+|'+$/g, "").trim() || "Notes";
+  const pied = (t) => xml(String(t || "").replace(/&/g, "et"));
+  const f = (t, plus = "") => `<font>${plus}<sz val="${t}"/><color rgb="FF232823"/><name val="Calibri"/><family val="2"/></font>`;
+  const fc = (t, coul, plus = "") => `<font>${plus}<sz val="${t}"/><color rgb="FF${coul}"/><name val="Calibri"/><family val="2"/></font>`;
+  const plein = (c) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`;
+  const bord = (c, s) => `<border>${["left", "right", "top", "bottom"].map(k => `<${k} style="${s}"><color rgb="FF${c}"/></${k}>`).join("")}<diagonal/></border>`;
+  const xf = (font, fill, border, h, opt = "", verrou = 1, fmt = 0) => `<xf numFmtId="${fmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0"${fmt ? ' applyNumberFormat="1"' : ""} applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1"><alignment horizontal="${h}" vertical="center"${opt}/><protection locked="${verrou}"/></xf>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.##"/></numFmts><fonts count="9">${f(11)}${fc(18, "1F3A32", "<b/>")}${fc(12, "1F3A32", "<b/>")}${f(10)}${fc(12, "B8863A", "<b/>")}${fc(9, "5B645C", "<i/>")}${fc(10, "FFFFFF", "<b/>")}${fc(9, "EFE1C8")}${f(11, "<b/>")}</fonts><fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${plein("1F3A32")}${plein("F1F4EE")}${plein("DEE8DE")}${plein("FFFFFF")}</fills><borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border>${bord("8A958C", "thin")}${bord("16281F", "thin")}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="16">${[
+    xf(0, 0, 0, "left"), xf(1, 0, 0, "center"), xf(2, 0, 0, "left"), xf(3, 0, 0, "left"), xf(2, 0, 0, "right"), xf(3, 0, 0, "right"), xf(4, 0, 0, "center"), xf(5, 0, 0, "center", ' wrapText="1"'),
+    xf(6, 2, 2, "center", ' wrapText="1"'), xf(6, 2, 2, "left", ' wrapText="1" indent="1"'), xf(7, 2, 2, "center"), xf(3, 3, 1, "center"), xf(3, 4, 1, "center"), xf(8, 3, 1, "left", ' indent="1"'), xf(8, 4, 1, "left", ' indent="1"'), xf(8, 5, 1, "center", "", 0, 164),
+  ].join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const feuille = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${derniere}${nFin}"/><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane xSplit="4" ySplit="${L_COEF}" topLeftCell="E${L1}" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="E${L1}" sqref="E${L1}"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="10" hidden="1" customWidth="1"/><col min="2" max="2" width="5" customWidth="1"/><col min="3" max="3" width="${largeurNom}" customWidth="1"/><col min="4" max="4" width="14" customWidth="1"/>${matieres.map((m, i) => `<col min="${5 + i}" max="${5 + i}" width="${largeurMat(m)}" customWidth="1"/>`).join("")}</cols><sheetData>${lignes.join("")}</sheetData><sheetProtection sheet="1" formatColumns="0" formatRows="0"/><mergeCells count="${fusions.length}">${fusions.map(x => `<mergeCell ref="${x}"/>`).join("")}</mergeCells>${nb && eleves.length ? `<dataValidations count="1"><dataValidation type="decimal" allowBlank="1" showErrorMessage="1" errorTitle="Note non valable" error="La note doit être un nombre entre 0 et ${bareme}. Utilisez la virgule pour les demi-points (ex : 12,5)." sqref="${zone}"><formula1>0</formula1><formula2>${bareme}</formula2></dataValidation></dataValidations>` : ""}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.45" bottom="0.55" header="0.2" footer="0.25"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L${pied(config.etablissement)}&amp;C${pied(`${classe.nom} – ${periode}`)}&amp;RPage &amp;P / &amp;N</oddFooter></headerFooter></worksheet>`;
+  const nomXml = `'${nomFeuille.replace(/'/g, "''")}'`;
+  return creerZip({
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000"/></bookViews><sheets><sheet name="${xml(nomFeuille)}" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${xml(nomXml)}!$B$1:$${derniere}$${nFin}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">${xml(nomXml)}!$${L_TETE}:$${L_COEF}</definedName></definedNames></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+    "xl/worksheets/sheet1.xml": feuille, "xl/styles.xml": styles,
   });
 }
+
+/* Analyse une fiche remplie SANS rien enregistrer : reconnaît la classe, la période, les élèves et les matières, et classe chaque note
+   (nouvelle, identique, différente, refusée). « contexte » = données actuelles de l'application ; « choix » = classe et période affichées,
+   utilisées seulement si le fichier ne vient pas de l'application. */
+function analyserFicheRemplie(feuilles, contexte, choix) {
+  const { classes, students, notes, config, matieresDe, configDe, eligible } = contexte;
+  const refus = (m) => { throw new Error(m); };
+  let g = null, marque = -1;
+  for (const f of feuilles) { const i = f.grille.findIndex(l => l && String(l[0]).trim() === MARQUE_FICHE); if (i >= 0) { g = f.grille; marque = i; break; } }
+  let classe, periode, colMat = [], colCode = -1, colMatricule = -1, colNom = -1, debut = 0;
+  const avertissements = [];
+  if (g) {
+    const info = g[marque];
+    classe = classes.find(c => c.id === String(info[1]).trim()); if (!classe) refus("La classe de cette fiche n'existe plus dans l'application.");
+    periode = String(info[2]).trim(); const annee = String(info[3]).trim();
+    if (annee && annee !== config.anneeScolaire) refus(`Cette fiche est celle de l'année ${annee}, alors que l'application est sur ${config.anneeScolaire}. Rien n'est importé.`);
+    const mats = matieresDe(classe.id); const inconnues = [];
+    for (let k = 4; k < info.length; k++) {
+      const id = String(info[k]).trim(), entete = String((g[marque + 1] || [])[k] || "").trim(); if (!id && !entete) continue;
+      const m = mats.find(x => x.id === id) || mats.find(x => sansAccent(x.nom) === sansAccent(entete));
+      if (m) colMat.push({ k, m }); else inconnues.push(entete || id);
+    }
+    if (inconnues.length) avertissements.push(`Matière(s) absente(s) de la configuration de la classe, ignorée(s) : ${inconnues.join(", ")}`);
+    colCode = 0; colNom = 2; colMatricule = 3; debut = marque + 2;
+  } else {
+    // Fichier fait à la main (ou ancien export) : on repère la ligne d'en-tête qui contient « Matricule » ou « Prénoms et Nom ».
+    for (const f of feuilles) {
+      const i = f.grille.findIndex(l => l && l.some(x => sansAccent(x) === "matricule") && l.filter(x => String(x).trim()).length >= 3);
+      if (i >= 0) { g = f.grille; debut = i + 1; break; }
+    }
+    if (!g) refus("Ce fichier n'a pas la forme d'une fiche de notes : aucune colonne « Matricule » trouvée.");
+    if (!choix || !choix.classeId || !choix.periode) refus("Choisissez d'abord la classe et la période, puis réimportez ce fichier.");
+    classe = classes.find(c => c.id === choix.classeId); periode = choix.periode;
+    avertissements.push(`Ce fichier ne vient pas de l'application : il est lu pour la classe « ${classe.nom} » et la période « ${periode} » affichées à l'écran. Vérifiez bien.`);
+    const mats = matieresDe(classe.id); const inconnues = [];
+    g[debut - 1].forEach((h, k) => {
+      const t = sansAccent(h).replace(/\s*\(coef.*$/, ""); if (!t) return;
+      if (t === "matricule") colMatricule = k; else if (/nom/.test(t) && colNom < 0) colNom = k; else if (/^(n°|no|n|sexe|code)$/.test(t)) return;
+      else { const m = mats.find(x => sansAccent(x.nom) === t); if (m) colMat.push({ k, m }); else inconnues.push(String(h).trim()); }
+    });
+    if (inconnues.length) avertissements.push(`Colonne(s) non reconnue(s), ignorée(s) : ${inconnues.join(", ")}`);
+  }
+  const cfg = configDe(classe.id);
+  if (!cfg.periodes.includes(periode)) refus(`La période « ${periode} » n'existe pas (ou plus) pour la classe ${classe.nom}. Périodes actuelles : ${cfg.periodes.join(", ")}.`);
+  if (!colMat.length) refus(`Aucune matière de la fiche ne correspond aux matières configurées pour ${classe.nom}.`);
+  const vues = new Set(); colMat = colMat.filter(c => { if (vues.has(c.m.id)) return false; vues.add(c.m.id); return true; });
+  const bareme = Number(cfg.bareme) || 20; const deClasse = students.filter(s => s.classeId === classe.id);
+  const parCode = indexParId(students), dejaLus = new Set();
+  const r = { classe, periode, bareme, nouvelles: [], identiques: 0, differentes: [], refusees: [], inconnus: [], avertissements, nbEleves: 0, vides: 0 };
+  for (let i = debut; i < g.length; i++) {
+    const l = g[i] || []; const code = colCode >= 0 ? String(l[colCode] ?? "").trim() : "", matr = colMatricule >= 0 ? String(l[colMatricule] ?? "").trim() : "", nom = colNom >= 0 ? String(l[colNom] ?? "").trim() : "";
+    const remplies = colMat.filter(c => { const t = String(l[c.k] ?? "").trim(); return t !== "" && !/^coef/i.test(t); });
+    if (!code && !matr && !nom) { if (remplies.length) r.inconnus.push(`ligne ${i + 1} (sans nom)`); continue; }
+    if (sansAccent(nom) === "prenoms et nom" || sansAccent(matr) === "matricule") continue;
+    let e = code ? parCode.get(code) : null;
+    if (!e && matr) e = deClasse.find(s => sansAccent(s.matricule) === sansAccent(matr));
+    if (!e && nom) { const c = deClasse.filter(s => sansAccent(`${s.prenoms} ${s.nom}`) === sansAccent(nom) || sansAccent(`${s.nom} ${s.prenoms}`) === sansAccent(nom)); if (c.length === 1) e = c[0]; }
+    const qui = nom || matr || code;
+    if (!e) { if (remplies.length) r.inconnus.push(`${qui} (élève introuvable)`); continue; }
+    if (e.classeId !== classe.id) { if (remplies.length) r.inconnus.push(`${qui} (n'est plus en ${classe.nom})`); continue; }
+    if (eligible && !eligible(e)) { if (remplies.length) r.inconnus.push(`${qui} (pas encore passé à la comptabilité)`); continue; }
+    if (dejaLus.has(e.id)) { if (remplies.length) r.inconnus.push(`${qui} (en double dans le fichier, 2e ligne ignorée)`); continue; }
+    dejaLus.add(e.id); if (remplies.length) r.nbEleves++; r.vides += colMat.length - remplies.length;
+    remplies.forEach(({ k, m }) => {
+      const brut = l[k]; let v = typeof brut === "number" ? brut : (() => { const t = String(brut).trim().replace(/\s/g, "").replace(",", ".").replace(/\/\d+$/, ""); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; })();
+      const nomE = `${e.prenoms} ${e.nom}`;
+      if (!Number.isFinite(v)) { r.refusees.push(`${nomE} — ${m.nom} : « ${String(brut).trim()} » n'est pas une note`); return; }
+      if (v < 0 || v > bareme) { r.refusees.push(`${nomE} — ${m.nom} : ${v > 30000 ? "case transformée en date par Excel, réécrivez la note avec une virgule (ex : 12,5)" : `${v} n'est pas entre 0 et ${bareme}`}`); return; }
+      v = Math.round(v * 100) / 100;
+      const avant = valeurNote(notes, e.id, m.id, periode); const x = { studentId: e.id, matiereId: m.id, trimestre: periode, note: v, avant, nomE, nomM: m.nom };
+      if (avant == null) r.nouvelles.push(x); else if (Number(avant) === v) r.identiques++; else r.differentes.push(x);
+    });
+  }
+  return r;
+}
+/* Enregistre une série de notes en une seule fois (sans jamais créer de doublon). */
+const appliquerNotes = (notes, changements) => {
+  const voulu = new Map(changements.map(c => [cleNote(c.studentId, c.matiereId, c.trimestre), c])); const faits = new Set();
+  const suite = notes.map(n => { const k = cleNote(n.studentId, n.matiereId, n.trimestre); const c = voulu.get(k); if (!c || faits.has(k)) return n; faits.add(k); return { ...n, note: c.note }; });
+  voulu.forEach((c, k) => { if (!faits.has(k) && c.note != null) suite.push({ id: uid("n"), studentId: c.studentId, matiereId: c.matiereId, trimestre: c.trimestre, note: c.note }); });
+  return suite;
+};
+
+/* ================= Copie de secours sur l'appareil (coupure de courant ou d'internet) =================
+   Tant qu'une modification n'est pas confirmée par le serveur, une copie reste dans ce navigateur. Elle est effacée dès que tout est enregistré. */
+const secours = (() => {
+  const ouvrir = () => new Promise((ok, ko) => { const r = indexedDB.open("le-cahier-secours", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+  const faire = async (mode, action) => { const db = await ouvrir(); try { return await new Promise((ok, ko) => { const tx = db.transaction("kv", mode); const q = action(tx.objectStore("kv")); tx.oncomplete = () => ok(q && q.result); tx.onerror = () => ko(tx.error); tx.onabort = () => ko(tx.error); }); } finally { db.close(); } };
+  return { lire: () => faire("readonly", s => s.get("brouillon")).catch(() => null), ecrire: (v) => faire("readwrite", s => s.put(v, "brouillon")).catch(() => null), effacer: () => faire("readwrite", s => s.delete("brouillon")).catch(() => null) };
+})();
 
 /* Onglets de la Comptabilité (affichés sous le titre « Comptabilité » du menu de gauche, repliés par défaut). */
 const COMPTA_ONGLETS = [
@@ -529,26 +934,71 @@ const cycleDeNiveau = (niveau) => {
 };
 
 /* ================= Fusion des enregistrements simultanés =================
-   Chaque "rubrique" (notes, paiements, élèves…) est comparée à la dernière version synchronisée :
-   - modifiée seulement ici  -> on garde la nôtre ;
-   - modifiée seulement ailleurs -> on adopte celle du serveur ;
-   - modifiée des deux côtés de façon différente -> vrai conflit : on bloque (aucune donnée écrasée). */
-const CLES_DONNEES = ["classes", "students", "paiements", "staff", "paieHist", "depenses", "matieresConfig", "configNiveaux", "tranchesEcole", "notes", "materiels", "archives", "corbeille", "budgets", "conduites", "config"];
+   Quand un autre poste a enregistré entre-temps, on réunit les deux séries de modifications au lieu d'écraser ou de bloquer. */
+const CLES_DONNEES = ["classes", "students", "paiements", "staff", "paieHist", "depenses", "matieresConfig", "configNiveaux", "tranchesEcole", "notes", "materiels", "archives", "corbeille", "budgets", "conduites", "config", "journal"];
+const cacheCanon = new WeakMap(); // les listes ne changent que lorsqu'on les modifie : inutile de les recalculer à chaque enregistrement
 const canon = (v) => {
   const tri = (x) => Array.isArray(x) ? x.map(tri) : (x && typeof x === "object") ? Object.keys(x).sort().reduce((o, k) => { if (x[k] !== undefined) o[k] = tri(x[k]); return o; }, {}) : x;
-  return JSON.stringify(tri(v === undefined ? null : v));
+  const calcul = () => JSON.stringify(tri(v === undefined ? null : v));
+  if (!v || typeof v !== "object") return calcul();
+  let c = cacheCanon.get(v); if (c === undefined) { c = calcul(); cacheCanon.set(v, c); }
+  return c;
 };
-const fusionnerEtats = (local, serveur, base) => {
-  const fusion = { ...serveur };
-  const adoptes = [];
+/* Fusion en 3 points d'une valeur : « base » = dernière version commune, « local » = ici, « serveur » = enregistré par un autre poste.
+   Les listes sont fusionnées élément par élément (une note = un élève + une matière + une période), les fiches champ par champ :
+   deux personnes peuvent donc saisir des notes de classes différentes en même temps. Seule la MÊME case modifiée différemment
+   des deux côtés est un vrai conflit (sauf si prefererLocal : on garde alors la dernière frappe de l'utilisateur). */
+const CLE_ELEMENT = { notes: (n) => `${n.studentId}|${n.matiereId}|${n.trimestre}`, conduites: (c) => `${c.studentId}|${c.trimestre}` };
+const CONFLIT = { conflit: true };
+const estObjet = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+const fusionnerValeur = (nom, local, serveur, base, prefererLocal) => {
+  const cl = canon(local), cs = canon(serveur), cb = canon(base);
+  if (cl === cs || cl === cb) return { v: serveur };
+  if (cs === cb) return { v: local };
+  if (Array.isArray(local) && Array.isArray(serveur)) {
+    const cle = CLE_ELEMENT[nom] || ((x) => x && x.id); const b = Array.isArray(base) ? base : [];
+    const indexe = (l) => { const m = new Map(); for (const x of l) { const k = cle(x); if (k === undefined || k === null) return null; if (!m.has(k)) m.set(k, x); } return m; };
+    const L = indexe(local), S = indexe(serveur), B = indexe(b);
+    if (!L || !S || !B) return prefererLocal ? { v: local } : CONFLIT;
+    const suite = []; let echec = false;
+    const traiter = (k) => {
+      const l = L.get(k), s = S.get(k), o = B.get(k);
+      if (l === undefined && s === undefined) return;
+      if (l === undefined) { if (o === undefined || (canon(s) !== canon(o) && !prefererLocal)) { if (o !== undefined) { echec = true; return; } suite.push(s); } return; } // supprimé ici : on ne le remet que s'il est nouveau ailleurs
+      if (s === undefined) { if (o === undefined) suite.push(l); else if (canon(l) !== canon(o)) { if (prefererLocal) suite.push(l); else echec = true; } return; }
+      if (CLE_ELEMENT[nom]) { const l2 = { ...l, id: s.id }; const r = fusionnerValeur("", l2, s, o ? { ...o, id: s.id } : o, prefererLocal); if (r.conflit) echec = true; else suite.push(r.v); return; }
+      const r = fusionnerValeur("", l, s, o, prefererLocal); if (r.conflit) echec = true; else suite.push(r.v);
+    };
+    S.forEach((_, k) => traiter(k)); L.forEach((_, k) => { if (!S.has(k)) traiter(k); });
+    return echec ? CONFLIT : { v: suite };
+  }
+  if (estObjet(local) && estObjet(serveur)) {
+    const b = estObjet(base) ? base : {}; const suite = {};
+    for (const k of new Set([...Object.keys(serveur), ...Object.keys(local)])) {
+      const r = fusionnerValeur(k, local[k], serveur[k], b[k], prefererLocal); if (r.conflit) return CONFLIT;
+      if (r.v !== undefined) suite[k] = r.v;
+    }
+    return { v: suite };
+  }
+  return prefererLocal ? { v: local } : CONFLIT;
+};
+const CLES_ANNEE = ["notes", "paiements", "paieHist", "depenses", "materiels", "conduites", "budgets"]; // rubriques propres à une année scolaire
+const fusionnerEtats = (local, serveur, base, prefererLocal = false) => {
+  const annee = (e) => e && e.config && e.config.anneeScolaire;
+  if (annee(local) !== annee(serveur) && base.config) {
+    // L'année a été changée d'un côté : si l'autre côté a saisi des données de l'ancienne année, on ne mélange surtout pas.
+    const autre = annee(local) === annee(JSON.parse(`{"config":${base.config}}`)) ? local : serveur;
+    if (CLES_ANNEE.some(k => autre[k] !== undefined && base[k] !== undefined && canon(autre[k]) !== base[k])) return { conflit: true, cle: "annee" };
+  }
+  const fusion = { ...serveur }; const adoptes = [];
   for (const k of CLES_DONNEES) {
-    const l = canon(local[k]);
-    const changeIci = base[k] !== undefined && l !== base[k];
-    const sv = serveur[k];
-    const changeAilleurs = sv !== undefined && canon(sv) !== base[k];
-    if (changeIci && changeAilleurs && canon(sv) !== l) return { conflit: true, cle: k };
-    if (changeIci || !changeAilleurs) { fusion[k] = local[k]; }
-    else { fusion[k] = sv; adoptes.push(k); }
+    if (serveur[k] === undefined) { fusion[k] = local[k]; continue; }
+    const cb = base[k]; // texte canonique de la dernière version commune
+    if (cb !== undefined && canon(serveur[k]) === cb) { fusion[k] = local[k]; continue; }
+    if (canon(local[k]) === canon(serveur[k])) { fusion[k] = local[k]; continue; }
+    const r = fusionnerValeur(k, local[k], serveur[k], cb === undefined ? undefined : JSON.parse(cb), prefererLocal);
+    if (r.conflit) return { conflit: true, cle: k };
+    fusion[k] = r.v; if (canon(r.v) !== canon(local[k])) adoptes.push(k);
   }
   return { conflit: false, fusion, adoptes };
 };
@@ -563,8 +1013,10 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState("saved");
   const [retrySaveTick, setRetrySaveTick] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
-  const [conflit, setConflit] = useState(false);
+  const [conflit, setConflit] = useState(null);
   const versionServeur = useRef(null); // dernière date de mise à jour connue côté serveur
+  const userId = session?.user?.id || null;
+  const chargePour = useRef(null);     // utilisateur dont les données sont déjà en mémoire
   const [menu, setMenu] = useState("accueil");
   const [comptaGroupe, setComptaGroupe] = useState(""); // groupe d'onglets de la Comptabilité actuellement déplié
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -584,6 +1036,7 @@ export default function App() {
   const [corbeille, setCorbeille] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [conduites, setConduites] = useState([]);
+  const [journal, setJournal] = useState([]); // qui a fait quoi (paiements, suppressions, imports, restaurations…)
 
   /* ---- Paramètres généraux (devise, bulletin, mot de passe comptabilité) ---- */
   const [config, setConfig] = useState({ devise: "GNF", etablissement: "GROUPE SCOLAIRE PRIVÉ CARMEL", etablissementAdresse: "", etablissementTels: "", etablissementEmail: "", ire: "", dpe: "", anneeScolaire: "2026-2027", bareme: 20, comptaPassword: "compta2026", logo: null });
@@ -601,11 +1054,14 @@ export default function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
 
+  // Chargement : UNE seule fois par connexion. (Supabase signale la session à chaque retour sur l'onglet et chaque heure :
+  // recharger à ces moments-là effaçait les saisies pas encore enregistrées.)
   useEffect(() => {
-    if (!session) return;
+    if (!userId) { setComptaAuthed(false); setComptaPwd(""); return; }
+    if (chargePour.current === userId) return;
     setLoadError(null);
     let annule = false;
-    const minuteur = setTimeout(() => { if (!annule) { annule = true; setLoadError("Délai dépassé : la connexion est trop lente ou coupée."); } }, 25000);
+    const minuteur = setTimeout(() => { if (!annule) { annule = true; setLoadError("Délai dépassé : la connexion est trop lente ou coupée."); } }, 90000);
     (async () => {
       let data, error;
       try {
@@ -625,7 +1081,25 @@ export default function App() {
 
       if (data && data.data) {
         versionServeur.current = data.updated_at || null;
-        const d = data.data;
+        const serveur = data.data;
+        const base = {}; CLES_DONNEES.forEach(k => { if (serveur[k] !== undefined) base[k] = canon(serveur[k]); });
+        let d = serveur;
+        // Copie de secours laissée par une coupure (courant, internet, navigateur fermé) : on propose de la récupérer.
+        const copie = await secours.lire();
+        if (copie && copie.userId === userId && copie.etat) {
+          const quand = new Date(copie.date).toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" });
+          let r = fusionnerEtats(copie.etat, serveur, copie.base || {}); const douteux = r.conflit;
+          if (r.conflit && r.cle !== "annee") r = fusionnerEtats(copie.etat, serveur, copie.base || {}, true);
+          if (r.conflit) {
+            window.alert(`Des modifications du ${quand} n'avaient pas été enregistrées, mais l'année scolaire a changé depuis sur un autre poste : elles ne peuvent pas être ajoutées automatiquement. Un fichier de secours va être téléchargé : gardez-le.`);
+            telecharger(`secours-${copie.date.slice(0, 10)}.json`, JSON.stringify({ application: "le-cahier", date: copie.date, donnees: { ...copie.etat, config: { ...copie.etat.config, comptaPassword: undefined, comptaSecret: undefined } } }), "application/json");
+          } else if (CLES_DONNEES.some(k => r.fusion[k] !== undefined && canon(r.fusion[k]) !== base[k] && !(serveur[k] === undefined && !Object.keys(r.fusion[k] || {}).length))) {
+            const suite = douteux ? "\n\nCertaines de ces informations ont aussi été changées sur un autre poste : pour celles-là, votre version sera gardée." : "";
+            if (window.confirm(`Des modifications du ${quand} n'avaient pas pu être enregistrées (coupure d'internet ou de courant). Elles ont été gardées sur cet appareil.${suite}\n\nOK : les récupérer.\nAnnuler : les abandonner.`)) d = { ...serveur, ...r.fusion };
+          }
+          if (d === serveur) secours.effacer(); else copieEcrite.current = true;
+        }
+        baseSync.current = base;
         setClasses(d.classes || initClasses());
         const studentsCharges = d.students || initStudents();
         const staffCharge = d.staff || initStaff();
@@ -655,6 +1129,7 @@ export default function App() {
           setCorbeille(nbOrph ? [...(d.corbeille || []), { id: uid("cb"), type: "orphelins", data: orph, label: `Données sans élève ni personnel rattaché (${orph.paiements.length} paiement(s), ${orph.notes.length} note(s), ${orph.paieHist.length} paie(s), ${orph.conduites.length} conduite(s))`, dateSuppression: new Date().toISOString().slice(0, 10), anneeScolaire: (d.config && d.config.anneeScolaire) || null }] : (d.corbeille || []));
         }
         setBudgets(d.budgets || []);
+        setJournal(d.journal || []);
         setConduites((d.conduites || []).filter(c => idsEleves.has(c.studentId)));
         {
           const loadedConfig = d.config || { devise: "GNF", etablissement: "GROUPE SCOLAIRE PRIVÉ CARMEL", etablissementAdresse: "", etablissementTels: "", etablissementEmail: "", ire: "", dpe: "", anneeScolaire: "2026-2027", bareme: 20, comptaPassword: "compta2026", logo: null };
@@ -673,77 +1148,119 @@ export default function App() {
             notes: initNotes(), materiels: initMateriels(), archives: {}, corbeille: [], budgets: [], conduites: [], configNiveaux: {}, config: { devise: "GNF", etablissement: "GROUPE SCOLAIRE PRIVÉ CARMEL", etablissementAdresse: "", etablissementTels: "", etablissementEmail: "", ire: "", dpe: "", anneeScolaire: "2026-2027", bareme: 20, comptaPassword: "compta2026", logo: null },
           },
         }).select("updated_at");
+        if (ins.error) { setLoadError(/row-level|policy|permission|42501/i.test(`${ins.error.message} ${ins.error.code}`) ? "Ce compte n'est pas autorisé à voir les données de l'école. Demandez à l'administrateur de l'ajouter." : (ins.error.message || "La base de données refuse l'accès.")); return; } // jamais d'affichage de données fictives
         versionServeur.current = (ins.data && ins.data[0] && ins.data[0].updated_at) || null;
+        baseSync.current = {};
       }
+      chargePour.current = userId;
       setDataLoaded(true);
     })();
     return () => { annule = true; clearTimeout(minuteur); };
-  }, [session, retryCount]);
+  }, [userId, retryCount]);
 
   const saveEnCours = useRef(false);
   const saveEnAttente = useRef(false);
   const saveStatusRef = useRef("saved");
   const baseSync = useRef(null);   // version (par rubrique) de la dernière synchronisation avec le serveur
   const etatRef = useRef(null);    // dernier état complet affiché (toujours à jour)
-  const setters = { classes: setClasses, students: setStudents, paiements: setPaiements, staff: setStaff, paieHist: setPaieHist, depenses: setDepenses, matieresConfig: setMatieresConfig, configNiveaux: setConfigNiveaux, tranchesEcole: setTranchesEcole, notes: setNotes, materiels: setMateriels, archives: setArchives, corbeille: setCorbeille, budgets: setBudgets, conduites: setConduites, config: setConfig };
-  etatRef.current = { classes, students, paiements, staff, paieHist, depenses, matieresConfig, configNiveaux, tranchesEcole, notes, materiels, archives, corbeille, budgets, conduites, config };
+  const setters = { classes: setClasses, students: setStudents, paiements: setPaiements, staff: setStaff, paieHist: setPaieHist, depenses: setDepenses, matieresConfig: setMatieresConfig, configNiveaux: setConfigNiveaux, tranchesEcole: setTranchesEcole, notes: setNotes, materiels: setMateriels, archives: setArchives, corbeille: setCorbeille, budgets: setBudgets, conduites: setConduites, config: setConfig, journal: setJournal };
+  etatRef.current = { classes, students, paiements, staff, paieHist, depenses, matieresConfig, configNiveaux, tranchesEcole, notes, materiels, archives, corbeille, budgets, conduites, config, journal };
   useEffect(() => { saveStatusRef.current = saveStatus; }, [saveStatus]);
-  useEffect(() => {
-    if (!session || !dataLoaded) return;
-    const t = setTimeout(() => {
-      const majBase = (p, cles) => { (cles || CLES_DONNEES).forEach(k => { baseSync.current[k] = canon(p[k]); }); };
-      const envoyer = async () => {
-        // Un seul envoi à la fois : sur réseau lent, une ancienne sauvegarde ne peut plus écraser une plus récente.
-        if (saveEnCours.current) { saveEnAttente.current = true; return; }
-        saveEnCours.current = true;
-        setSaveStatus("saving");
-        let echec = false;
-        try {
-          let aEnvoyer = etatRef.current;
-          if (!baseSync.current) { baseSync.current = {}; majBase(aEnvoyer); }
-          let reussi = false;
-          for (let tentative = 0; tentative < 4 && !reussi; tentative++) {
-            // Mise à jour CONDITIONNELLE : n'écrit que si personne d'autre n'a enregistré depuis notre dernière synchronisation.
-            let req = supabase.from("app_state").update({ data: aEnvoyer, updated_at: new Date().toISOString() }).eq("id", "main");
-            req = versionServeur.current ? req.eq("updated_at", versionServeur.current) : req.is("updated_at", null);
-            const { data: lignes, error } = await req.select("updated_at");
-            if (error) { echec = true; break; }
-            if (lignes && lignes.length > 0) { versionServeur.current = lignes[0].updated_at; majBase(aEnvoyer); reussi = true; break; }
-            // Refusé : quelqu'un d'autre a enregistré entre-temps -> on tente de FUSIONNER au lieu de bloquer.
-            const { data: ligne, error: e2 } = await supabase.from("app_state").select("data, updated_at").eq("id", "main").maybeSingle();
-            if (e2 || !ligne || !ligne.data) { echec = true; break; }
-            const r = fusionnerEtats(aEnvoyer, ligne.data, baseSync.current);
-            if (r.conflit) { saveEnCours.current = false; saveEnAttente.current = false; setConflit(true); setSaveStatus("error"); return; }
-            versionServeur.current = ligne.updated_at;
-            r.adoptes.forEach(k => { setters[k](r.fusion[k]); });
-            majBase(r.fusion, r.adoptes);
-            aEnvoyer = r.fusion;
-          }
-          if (!reussi && !echec) echec = true;
-        } catch (e) { echec = true; }
-        saveEnCours.current = false;
-        if (saveEnAttente.current && !echec) { saveEnAttente.current = false; setTimeout(envoyer, 60); return; }
-        saveEnAttente.current = false;
-        if (echec) {
-          setSaveStatus("error");
-          // Nouvelle tentative automatique après 5 secondes (réseau faible ou coupé).
-          setTimeout(() => setRetrySaveTick(x => x + 1), 5000);
-        } else {
-          setSaveStatus("saved");
+  const envois = useRef([]);          // derniers envois : permet de reconnaître notre propre écriture si la réponse du serveur s'est perdue
+  const copieEcrite = useRef(false);
+  const sansContenu = (v) => v == null || (typeof v === "object" && !Object.keys(v).length);
+  const aDesModifs = () => !!baseSync.current && CLES_DONNEES.some(k => baseSync.current[k] === undefined ? !sansContenu(etatRef.current[k]) : canon(etatRef.current[k]) !== baseSync.current[k]);
+  const garderCopie = () => { copieEcrite.current = true; return secours.ecrire({ userId, date: new Date().toISOString(), etat: etatRef.current, base: { ...baseSync.current } }); };
+  const envoyer = async () => {
+    // Un seul envoi à la fois : sur réseau lent, une ancienne sauvegarde ne peut plus écraser une plus récente.
+    if (saveEnCours.current) { saveEnAttente.current = true; return; }
+    if (!aDesModifs()) { setSaveStatus("saved"); if (copieEcrite.current) { copieEcrite.current = false; secours.effacer(); } return; } // rien de nouveau : aucun envoi
+    saveEnCours.current = true;
+    setSaveStatus("saving");
+    const lent = setTimeout(garderCopie, 1500); // réseau lent : copie de secours sur l'appareil en attendant
+    const noterBase = (e) => { const b = {}; CLES_DONNEES.forEach(k => { if (e[k] !== undefined) b[k] = canon(e[k]); }); baseSync.current = b; };
+    const avecDelai = async (faire) => { const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 120000); try { return await faire(ctrl.signal); } finally { clearTimeout(t); } };
+    let reussi = false, bloque = null;
+    try {
+      let aEnvoyer = etatRef.current;
+      for (let tentative = 0; tentative < 6 && !reussi; tentative++) {
+        // Mise à jour CONDITIONNELLE : n'écrit que si personne d'autre n'a enregistré depuis notre dernière synchronisation.
+        const h = new Date().toISOString();
+        envois.current = [...envois.current.slice(-5), { h, etat: aEnvoyer }];
+        const { data: lignes, error } = await avecDelai(signal => {
+          let req = supabase.from("app_state").update({ data: aEnvoyer, updated_at: h }).eq("id", "main");
+          req = versionServeur.current ? req.eq("updated_at", versionServeur.current) : req.is("updated_at", null);
+          return req.select("updated_at").abortSignal(signal);
+        });
+        if (error) break;
+        if (lignes && lignes.length > 0) { versionServeur.current = lignes[0].updated_at; noterBase(aEnvoyer); reussi = true; break; }
+        // Refusé : la base a changé depuis. On regarde ce qu'elle contient.
+        const { data: ligne, error: e2 } = await avecDelai(signal => supabase.from("app_state").select("data, updated_at").eq("id", "main").abortSignal(signal).maybeSingle());
+        if (e2 || !ligne || !ligne.data) break;
+        const mien = envois.current.find(x => Date.parse(x.h) === Date.parse(ligne.updated_at));
+        if (mien) { // c'était notre propre enregistrement, dont la réponse s'était perdue : on repart de là
+          versionServeur.current = ligne.updated_at; noterBase(mien.etat);
+          if (!aDesModifs()) { reussi = true; break; }
+          aEnvoyer = etatRef.current; continue;
         }
-      };
-      envoyer();
-    }, 800);
-    return () => clearTimeout(t);
-  }, [classes, students, paiements, staff, paieHist, depenses, matieresConfig, configNiveaux, tranchesEcole, notes, materiels, archives, corbeille, budgets, conduites, config, session, dataLoaded, retrySaveTick]);
-
-  // Avertit avant de fermer l'onglet si des modifications ne sont pas encore enregistrées (réseau lent ou coupé).
+        const r = fusionnerEtats(aEnvoyer, ligne.data, baseSync.current); // un autre poste a enregistré : on réunit les deux
+        if (r.conflit) { bloque = r.cle; break; }
+        const envoye = aEnvoyer;
+        // Si l'utilisateur a continué à taper pendant l'échange, sa dernière frappe est conservée.
+        r.adoptes.forEach(k => { setters[k](prev => canon(prev) === canon(envoye[k]) ? r.fusion[k] : fusionnerValeur(k, prev, r.fusion[k], envoye[k], true).v); });
+        versionServeur.current = ligne.updated_at; noterBase(ligne.data); aEnvoyer = r.fusion;
+      }
+    } catch (e) { reussi = false; }
+    clearTimeout(lent); saveEnCours.current = false;
+    if (bloque) { saveEnAttente.current = false; await garderCopie(); setConflit(bloque); setSaveStatus("error"); return; }
+    if (reussi) {
+      saveEnAttente.current = false;
+      setTimeout(() => envoyerRef.current(), 60); // envoie la suite s'il y en a, sinon marque « enregistré » et efface la copie de secours
+    } else {
+      saveEnAttente.current = false; garderCopie(); setSaveStatus("error");
+      setTimeout(() => setRetrySaveTick(x => x + 1), 5000); // nouvelle tentative automatique (réseau faible ou coupé)
+    }
+  };
+  const envoyerRef = useRef(null); envoyerRef.current = envoyer;
   useEffect(() => {
-    const avant = (e) => { if (saveStatusRef.current !== "saved" && saveStatusRef.current !== "reload") { e.preventDefault(); e.returnValue = ""; } };
-    window.addEventListener("beforeunload", avant);
-    return () => window.removeEventListener("beforeunload", avant);
-  }, []);
+    if (!session || !dataLoaded || conflit) return;
+    const t = setTimeout(() => envoyerRef.current(), 800);
+    return () => clearTimeout(t);
+  }, [classes, students, paiements, staff, paieHist, depenses, matieresConfig, configNiveaux, tranchesEcole, notes, materiels, archives, corbeille, budgets, conduites, config, journal, session, dataLoaded, retrySaveTick]);
 
+  // Avertit avant de fermer l'onglet si des modifications ne sont pas encore enregistrées (réseau lent ou coupé), et relance dès le retour d'internet.
+  const aDesModifsRef = useRef(null); aDesModifsRef.current = aDesModifs;
+  useEffect(() => {
+    const avant = (e) => { if (saveStatusRef.current !== "reload" && aDesModifsRef.current()) { e.preventDefault(); e.returnValue = ""; } };
+    const retour = () => setRetrySaveTick(x => x + 1);
+    window.addEventListener("beforeunload", avant); window.addEventListener("online", retour);
+    return () => { window.removeEventListener("beforeunload", avant); window.removeEventListener("online", retour); };
+  }, []);
+  /* ---- Sécurité : verrouillage automatique quand personne n'utilise l'appareil ---- */
+  const COMPTA_MIN = 10, SESSION_MIN = 60; // minutes sans activité
+  const derniereActivite = useRef(Date.now()); const verifierInactivite = useRef(null);
+  verifierInactivite.current = () => {
+    const minutes = (Date.now() - derniereActivite.current) / 60000;
+    if (minutes >= COMPTA_MIN && (comptaAuthed || comptaPwd || comptaAChanger)) { setComptaAuthed(false); setComptaPwd(""); setComptaAChanger(false); }
+    if (minutes >= SESSION_MIN && userId && dataLoaded && !aDesModifs()) { saveStatusRef.current = "reload"; Promise.resolve(supabase.auth.signOut()).catch(() => {}).then(() => window.location.reload()); }
+  };
+  useEffect(() => {
+    const bouge = () => { derniereActivite.current = Date.now(); }; const ev = ["pointerdown", "keydown", "wheel", "touchstart"];
+    ev.forEach(x => window.addEventListener(x, bouge, { passive: true, capture: true }));
+    const t = setInterval(() => verifierInactivite.current(), 15000);
+    return () => { clearInterval(t); ev.forEach(x => window.removeEventListener(x, bouge, { capture: true })); };
+  }, []);
+  useEffect(() => { derniereActivite.current = Date.now(); }, [notes]); // la dictée vocale compte comme une activité
+  const noter = (quoi) => setJournal(prev => [...prev.slice(-799), { id: uid("j"), le: new Date().toISOString(), qui: (session && session.user && session.user.email) || "", quoi }]);
+  const seDeconnecter = async () => {
+    if (aDesModifs()) {
+      if (!window.confirm("Des modifications ne sont pas encore enregistrées sur le serveur. Elles restent gardées sur cet appareil et vous seront proposées à la prochaine connexion.\n\nSe déconnecter quand même ?")) return;
+      await garderCopie();
+    }
+    saveStatusRef.current = "reload";
+    try { await supabase.auth.signOut(); } catch (e) {}
+    window.location.reload(); // vide la mémoire : la personne suivante ne voit rien
+  };
 
   /* ---- Élèves ---- */
   const [eleveForm, setEleveForm] = useState(null);
@@ -772,13 +1289,20 @@ export default function App() {
   const [saisieClasse, setSaisieClasse] = useState("cl1");
   const [listeClasseId, setListeClasseId] = useState("cl1");
   const [ficheNotesView, setFicheNotesView] = useState(false);
+  const [fichePeriode, setFichePeriode] = useState("");
+  const [ficheParMatiere, setFicheParMatiere] = useState(false);  // 7ème à Terminale : fiche d'une seule matière (MCours, MCompo, MG)
+  const [ficheAvecNotes, setFicheAvecNotes] = useState(false);
+  const [importNotes, setImportNotes] = useState(null);           // fiches Excel lues, en attente de confirmation
+  const [dernierImport, setDernierImport] = useState(null);       // permet d'annuler le dernier import
   const [statSaisieClasse, setStatSaisieClasse] = useState("cl1");
   const [statSaisiePeriode, setStatSaisiePeriode] = useState("");
   const [resultatClasse, setResultatClasse] = useState("cl1");
   const [resultatAnnee, setResultatAnnee] = useState("");
   const [comptaAuthed, setComptaAuthed] = useState(false);
-  const [comptaPwd, setComptaPwd] = useState(""); const [comptaErr, setComptaErr] = useState(false);
+  const [comptaPwd, setComptaPwd] = useState(""); const [comptaErr, setComptaErr] = useState("");
+  const [comptaAChanger, setComptaAChanger] = useState(false); const [comptaBloque, setComptaBloque] = useState(0); const comptaEssais = useRef(0);
   const [resultatPeriode, setResultatPeriode] = useState("");
+  const [resultatTri, setResultatTri] = useState("rang");
   const [satisfecitView, setSatisfecitView] = useState(false);
   const [attestationView, setAttestationView] = useState(false);
 
@@ -817,10 +1341,10 @@ export default function App() {
     const l = students.filter(s => s.classeId === classeId);
     return { garcons: l.filter(s => s.sexe === "M").length, filles: l.filter(s => s.sexe === "F").length, total: l.length };
   };
-  const niveauDe = (classeId) => { const c = classes.find(x => x.id === classeId); return c ? (c.niveau || c.nom) : null; };
+  const niveauDe = (classeId) => { const c = indexParId(classes).get(classeId); return c ? (c.niveau || c.nom) : null; };
   const DEFAUT_NIVEAU = { fraisAnnuel: 0, bareme: 20, periodes: ["Trimestre 1", "Trimestre 2", "Trimestre 3"] };
   const configNiveau = (niveau) => configNiveaux[niveau] || DEFAUT_NIVEAU;
-  const studentPaid = (id) => paiements.filter(p => p.studentId === id).reduce((s, p) => s + Number(p.montant), 0);
+  const studentPaid = (id) => indexPaiements(paiements).get(id) || 0;
   const studentAttendu = (s) => {
     if (s?.montantPersonnalise !== undefined && s?.montantPersonnalise !== null && s?.montantPersonnalise !== "") return Number(s.montantPersonnalise);
     return Number(configNiveau(niveauDe(s?.classeId)).fraisAnnuel || 0);
@@ -828,8 +1352,8 @@ export default function App() {
   const studentReste = (s) => studentAttendu(s) - studentPaid(s.id);
   const estBoursier = (s) => s?.montantPersonnalise !== undefined && s?.montantPersonnalise !== null && s?.montantPersonnalise !== "";
   // Éligible aux listes (saisie de notes, bulletin, liste de classe) : au moins un versement, ou boursier, ou case secrète (excluStats)
-  const eligiblePourListes = (s) => paiements.some(p => p.studentId === s.id) || estBoursier(s) || !!s?.excluStats;
-  const totalEntrees = paiements.reduce((s, p) => { const el = students.find(x => x.id === p.studentId); return (!el || el.excluStats) ? s : s + Number(p.montant); }, 0);
+  const eligiblePourListes = (s) => indexPaiements(paiements).has(s.id) || estBoursier(s) || !!s?.excluStats;
+  const totalEntrees = paiements.reduce((s, p) => { const el = indexParId(students).get(p.studentId); return (!el || el.excluStats) ? s : s + Number(p.montant); }, 0);
   const totalDepenses = depenses.reduce((s, d) => s + Number(d.montant), 0);
   const totalPaieVersee = paieHist.reduce((s, p) => staff.some(st => st.id === p.staffId) ? s + Number(p.montant) : s, 0);
   const bilan = totalEntrees - totalDepenses - totalPaieVersee;
@@ -837,7 +1361,7 @@ export default function App() {
   /* ---------- Actions Élèves / Classes ---------- */
   const saveEleve = () => {
     if (!eleveForm.prenoms || !eleveForm.nom) return;
-    if (eleveForm.matricule && students.some(s => s.id !== eleveForm.id && s.matricule.trim().toLowerCase() === eleveForm.matricule.trim().toLowerCase())) {
+    if (eleveForm.matricule && students.some(s => s.id !== eleveForm.id && (s.matricule || "").trim().toLowerCase() === eleveForm.matricule.trim().toLowerCase())) {
       window.alert(`Impossible d'enregistrer : le matricule "${eleveForm.matricule}" est déjà utilisé par un autre élève. Chaque élève doit avoir un matricule unique.`);
       return;
     }
@@ -862,62 +1386,81 @@ export default function App() {
         setNotes(prev => prev.flatMap(n => n.studentId !== eleveForm.id ? [n] : (corr[n.matiereId] && perNouv.includes(n.trimestre) ? [{ ...n, matiereId: corr[n.matiereId] }] : [])));
         setConduites(prev => prev.filter(c => c.studentId !== eleveForm.id || perNouv.includes(c.trimestre)));
       }
+      const montantDe = (x) => estBoursier(x) ? fmt(x.montantPersonnalise) : "tarif normal";
+      if (ancien && montantDe(ancien) !== montantDe(eleveForm)) noter(`Montant annuel changé : ${montantDe(ancien)} → ${montantDe(eleveForm)} — ${eleveForm.prenoms} ${eleveForm.nom}`);
       setStudents(prev => prev.map(s => s.id === eleveForm.id ? eleveForm : s));
     } else {
       setStudents(prev => [...prev, { ...eleveForm, id: uid("e") }]);
     }
     setEleveForm(null);
   };
-  const envoyerCorbeille = (type, data, label) => setCorbeille(prev => [...prev, { id: uid("cb"), type, data, label, dateSuppression: today, anneeScolaire: config.anneeScolaire }]);
+  const envoyerCorbeille = (type, data, label) => { noter(`Suppression — ${label}`); setCorbeille(prev => [...prev, { id: uid("cb"), type, data, label, dateSuppression: today, anneeScolaire: config.anneeScolaire }]); };
   const restaurerDepuisCorbeille = (cbId) => {
     const item = corbeille.find(c => c.id === cbId);
     if (!item) return;
-    if ((item.type === "eleve" || item.type === "paiement") && item.anneeScolaire && item.anneeScolaire !== config.anneeScolaire) {
-      if (!window.confirm(`Attention : cet élément a été supprimé pendant l'année scolaire ${item.anneeScolaire}, et vous êtes actuellement sur ${config.anneeScolaire}. Ses notes/paiements pourraient ne pas correspondre à l'année en cours. Continuer la restauration quand même ?`)) return;
-    }
+    // Élément supprimé pendant une autre année scolaire : ses notes, paiements, dépenses… retournent dans CETTE année-là (archivée), pas dans l'année en cours.
+    const an = item.anneeScolaire && item.anneeScolaire !== config.anneeScolaire ? item.anneeScolaire : null;
+    const versArchive = !!(an && archives[an]);
+    const parAnnee = ["eleve", "staff", "paiement", "depense", "materiel", "budget", "orphelins"].includes(item.type);
+    if (an && parAnnee && !window.confirm(versArchive
+      ? `Cet élément a été supprimé pendant l'année ${an}. Ses notes, paiements et montants seront remis dans l'année ${an} (visible en revenant sur cette année dans Classes → Année scolaire), pas dans ${config.anneeScolaire}.\n\nContinuer ?`
+      : `Attention : cet élément a été supprimé pendant l'année ${an}, qui n'est plus archivée. Il sera remis dans l'année en cours (${config.anneeScolaire}). Continuer ?`)) return;
+    const poseurs = { notes: setNotes, paiements: setPaiements, conduites: setConduites, paieHist: setPaieHist, depenses: setDepenses, materiels: setMateriels, budgets: setBudgets };
+    const remettre = (ajouts, plus) => {
+      const sansDoublon = (l, a) => { const ids = new Set((l || []).map(x => x.id)); return [...(l || []), ...a.filter(x => !ids.has(x.id))]; };
+      if (versArchive) setArchives(prev => { const ar = { ...prev[an] }; Object.entries(ajouts).forEach(([k, a]) => { if (a.length) ar[k] = sansDoublon(ar[k], a); }); return { ...prev, [an]: plus ? plus(ar) : ar }; });
+      else Object.entries(ajouts).forEach(([k, a]) => { if (a.length) poseurs[k](prev => sansDoublon(prev, a)); });
+    };
     if (item.type === "eleve") {
-      const mat = (item.data.student.matricule || "").trim().toLowerCase();
-      if (mat && students.some(x => (x.matricule || "").trim().toLowerCase() === mat)) window.alert(`Attention : le matricule "${item.data.student.matricule}" est déjà utilisé par un autre élève. Corrigez-le dans le menu Élèves après la restauration.`);
-      const classeExiste = classes.some(c => c.id === item.data.student.classeId);
+      const el = item.data.student, mat = (el.matricule || "").trim().toLowerCase();
+      if (students.some(x => x.id === el.id)) { window.alert("Cet élève est déjà présent dans la liste."); return; }
+      if (mat && students.some(x => (x.matricule || "").trim().toLowerCase() === mat)) window.alert(`Attention : le matricule "${el.matricule}" est déjà utilisé par un autre élève. Corrigez-le dans le menu Élèves après la restauration.`);
+      const classeExiste = classes.some(c => c.id === el.classeId);
       if (!classeExiste) window.alert("Attention : la classe de cet élève n'existe plus (elle a été supprimée entre-temps). L'élève sera restauré sans classe — pensez à lui en réattribuer une dans le menu Élèves.");
-      setStudents(prev => [...prev, { ...item.data.student, classeId: classeExiste ? item.data.student.classeId : null }]);
-      const trancheIds = new Set(tranchesEcole.map(t => t.id));
+      setStudents(prev => [...prev, { ...el, classeId: classeExiste ? el.classeId : null }]);
+      const trancheIds = new Set(((versArchive && archives[an].tranchesEcole) || tranchesEcole).map(t => t.id));
       const paiementsValides = item.data.paiements.map(p => trancheIds.has(p.trancheId) ? p : { ...p, trancheId: null });
       if (paiementsValides.some(p => p.trancheId === null)) window.alert("Attention : au moins une tranche de paiement liée à cet élève n'existe plus — vérifiez ses paiements après restauration.");
-      setPaiements(prev => [...prev, ...paiementsValides]);
-      setNotes(prev => [...prev, ...item.data.notes]);
-      setConduites(prev => [...prev, ...item.data.conduites]);
+      remettre({ paiements: paiementsValides, notes: item.data.notes || [], conduites: item.data.conduites || [] }, ar => ({ ...ar, studentClasses: { ...(ar.studentClasses || {}), [el.id]: el.classeId }, studentStatuts: { ...(ar.studentStatuts || {}), [el.id]: el.statut || "Nouveau" } }));
     } else if (item.type === "orphelins") {
-      window.alert("Ces données n'ont plus d'élève ni de membre du personnel rattaché : elles sont gardées ici par sécurité et ne peuvent pas être remises en place automatiquement.");
-      return;
+      // Données dont l'élève (ou l'employé) avait disparu : on remet celles dont la personne existe de nouveau, le reste demeure ici.
+      const ids = new Set(students.map(x => x.id)), idsS = new Set(staff.map(x => x.id)), d = item.data;
+      const trier = (l, ens, champ) => [(l || []).filter(x => ens.has(x[champ])), (l || []).filter(x => !ens.has(x[champ]))];
+      const [pOk, pNon] = trier(d.paiements, ids, "studentId"), [nOk, nNon] = trier(d.notes, ids, "studentId"), [cOk, cNon] = trier(d.conduites, ids, "studentId"), [hOk, hNon] = trier(d.paieHist, idsS, "staffId");
+      const nb = pOk.length + nOk.length + cOk.length + hOk.length;
+      if (!nb) { window.alert("Les personnes concernées ne sont pas dans la liste : ces données restent gardées ici. Restaurez d'abord l'élève (ou l'employé) depuis la Corbeille, puis revenez restaurer cette ligne."); return; }
+      remettre({ paiements: pOk, notes: nOk, conduites: cOk, paieHist: hOk });
+      const reste = pNon.length + nNon.length + cNon.length + hNon.length;
+      if (reste) { setCorbeille(prev => prev.map(c => c.id === cbId ? { ...c, data: { paiements: pNon, notes: nNon, conduites: cNon, paieHist: hNon }, label: `Données sans élève ni personnel rattaché (${pNon.length} paiement(s), ${nNon.length} note(s), ${hNon.length} paie(s), ${cNon.length} conduite(s))` } : c)); window.alert(`${nb} donnée(s) remise(s) en place. ${reste} restent ici : leur élève n'est plus dans la liste.`); return; }
     } else if (item.type === "classe") {
       setClasses(prev => [...prev, item.data]);
     } else if (item.type === "staff") {
       setStaff(prev => [...prev, item.data.staffMember]);
-      setPaieHist(prev => [...prev, ...item.data.paieHist]);
+      remettre({ paieHist: item.data.paieHist || [] });
     } else if (item.type === "paiement") {
-      const eleveExiste = students.some(s => s.id === item.data.studentId);
-      if (!eleveExiste) { window.alert("Impossible de restaurer : l'élève concerné par ce paiement n'existe plus."); return; }
-      const trancheExiste = tranchesEcole.some(t => t.id === item.data.trancheId);
-      if (!trancheExiste) window.alert("Attention : la tranche de paiement concernée n'existe plus — vérifiez ce paiement après restauration.");
-      setPaiements(prev => [...prev, item.data]);
+      if (!students.some(x => x.id === item.data.studentId)) { window.alert("Impossible de restaurer : l'élève concerné par ce paiement n'existe plus. Restaurez d'abord l'élève."); return; }
+      if (!tranchesEcole.some(t => t.id === item.data.trancheId)) window.alert("Attention : la tranche de paiement concernée n'existe plus — vérifiez ce paiement après restauration.");
+      remettre({ paiements: [item.data] });
     } else if (item.type === "depense") {
-      setDepenses(prev => [...prev, item.data]);
+      remettre({ depenses: [item.data] });
     } else if (item.type === "materiel") {
-      setMateriels(prev => [...prev, item.data]);
+      remettre({ materiels: [item.data] });
     } else if (item.type === "budget") {
-      setBudgets(prev => [...prev, item.data]);
+      remettre({ budgets: [item.data] });
     }
+    noter(`Restauration depuis la Corbeille — ${item.label}`);
     setCorbeille(prev => prev.filter(c => c.id !== cbId));
   };
   const supprimerDefinitivementCorbeille = (cbId) => {
     if (!window.confirm("Supprimer définitivement ? Cette action est irréversible, même via la corbeille.")) return;
+    noter(`Suppression définitive — ${corbeille.find(c => c.id === cbId)?.label || ""}`);
     setCorbeille(prev => prev.filter(c => c.id !== cbId));
   };
 
   const deleteEleve = (id) => {
     const student = students.find(s => s.id === id);
     if (!student) return;
+    if (!window.confirm(`Supprimer ${student.prenoms} ${student.nom} (${classes.find(c => c.id === student.classeId)?.nom || "sans classe"}) ?\n\nSes notes et paiements partent avec lui dans la Corbeille, d'où tout peut être restauré.`)) return;
     envoyerCorbeille("eleve", {
       student,
       paiements: paiements.filter(p => p.studentId === id),
@@ -929,28 +1472,30 @@ export default function App() {
     setNotes(prev => prev.filter(n => n.studentId !== id));
     setConduites(prev => prev.filter(c => c.studentId !== id));
   };
-  const importElevesCSV = (file) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const lignes = parseCSV(e.target.result);
+  const importElevesCSV = async (file) => {
+      const lignes = parseCSV(await lireTexteFichier(file));
       if (lignes.length < 2) { window.alert("Fichier vide ou illisible."); return; }
-      const entetes = lignes[0].map(h => h.trim().toLowerCase());
-      const idx = (nom) => entetes.indexOf(nom);
+      const entetes = lignes[0].map(sansAccent);
+      const idx = (nom) => entetes.indexOf(sansAccent(nom));
       const iPrenoms = idx("prénoms"), iNom = idx("nom"), iSexe = idx("sexe"), iNaissance = idx("naissance"),
         iMatricule = idx("matricule"), iClasse = idx("classe"), iStatut = idx("statut"), iParent = idx("parent"), iTel = idx("téléphone");
 
+      if (iPrenoms < 0 || iNom < 0) { window.alert('Import impossible : le fichier doit contenir au moins les colonnes "Prénoms" et "Nom" sur la première ligne. Rien n\'a été ajouté.'); return; }
+      const matriculesPris = new Set(students.map(s => (s.matricule || "").trim().toLowerCase()).filter(Boolean));
       const nouveaux = []; const classesIntrouvables = new Set(); const dejaExistants = [];
       for (let i = 1; i < lignes.length; i++) {
         const l = lignes[i];
         if (!l.some(v => v && v.trim())) continue;
         const nomClasse = iClasse >= 0 ? (l[iClasse] || "").trim() : "";
-        const classe = classes.find(c => c.nom.toLowerCase() === nomClasse.toLowerCase());
+        if (!(l[iPrenoms] || "").trim() && !(l[iNom] || "").trim()) continue;
+        const classe = classes.find(c => sansAccent(c.nom) === sansAccent(nomClasse));
         if (nomClasse && !classe) classesIntrouvables.add(nomClasse);
         const matriculeLigne = iMatricule >= 0 ? (l[iMatricule] || "").trim() : "";
-        if (matriculeLigne && students.some(s => s.matricule.trim().toLowerCase() === matriculeLigne.toLowerCase())) {
+        if (matriculeLigne && matriculesPris.has(matriculeLigne.toLowerCase())) {
           dejaExistants.push(matriculeLigne);
           continue;
         }
+        if (matriculeLigne) matriculesPris.add(matriculeLigne.toLowerCase());
         nouveaux.push({
           id: uid("e"),
           prenoms: iPrenoms >= 0 ? (l[iPrenoms] || "").trim() : "",
@@ -974,17 +1519,13 @@ export default function App() {
       if (!window.confirm(msg + "\n\nContinuer l'import ?")) return;
       setStudents(prev => [...prev, ...nouveaux]);
       window.alert(`${nouveaux.length} élève(s) importé(s) avec succès.`);
-    };
-    reader.readAsText(file, "UTF-8");
   };
-  const importRegistreCSV = (file) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const lignes = parseCSV(e.target.result);
+  const importRegistreCSV = async (file) => {
+      const lignes = parseCSV(await lireTexteFichier(file));
       if (lignes.length < 2) { window.alert("Fichier vide ou illisible."); return; }
-      const entetes = lignes[0].map(h => h.trim().toLowerCase());
+      const entetes = lignes[0].map(sansAccent);
       const iMatricule = entetes.indexOf("matricule");
-      const iPaye = entetes.indexOf("montant total payé");
+      const iPaye = entetes.indexOf("montant total paye");
       if (iMatricule === -1 || iPaye === -1) { window.alert('Le fichier doit contenir au moins les colonnes "Matricule" et "Montant total payé".'); return; }
 
       const aCreer = []; const introuvables = []; const dejaExistants = [];
@@ -993,7 +1534,7 @@ export default function App() {
         if (!l.some(v => v && v.trim())) continue;
         const matricule = (l[iMatricule] || "").trim();
         const montant = Number((l[iPaye] || "0").replace(/[^\d.-]/g, "")) || 0;
-        const eleve = students.find(s => s.matricule.trim().toLowerCase() === matricule.toLowerCase());
+        const eleve = students.find(s => matricule && (s.matricule || "").trim().toLowerCase() === matricule.toLowerCase());
         if (!eleve) { if (matricule) introuvables.push(matricule); continue; }
         if (studentPaid(eleve.id) > 0) { dejaExistants.push(`${eleve.prenoms} ${eleve.nom}`); continue; }
         if (montant > 0) aCreer.push({ id: uid("p"), studentId: eleve.id, trancheId: tranchesEcole[0]?.id || "", montant, date: today, mode: "Import (restauration)" });
@@ -1006,13 +1547,9 @@ export default function App() {
       if (!window.confirm(msg + "\n\nContinuer l'import ?")) return;
       setPaiements(prev => [...prev, ...aCreer]);
       window.alert(`${aCreer.length} paiement(s) de restauration importé(s) avec succès.`);
-    };
-    reader.readAsText(file, "UTF-8");
   };
   const handlePhoto = (file) => {
-    const reader = new FileReader();
-    reader.onload = () => setEleveForm(f => ({ ...f, photo: reader.result }));
-    reader.readAsDataURL(file);
+    lireImage(file, 360).then(photo => setEleveForm(f => f && ({ ...f, photo }))).catch(() => window.alert("Cette photo est illisible. Essayez une image JPG ou PNG."));
   };
   const addClasse = () => {
     if (!nouvelleClasseNiveau.trim()) return;
@@ -1067,12 +1604,15 @@ export default function App() {
   const setBaremeNiveau = (niveau, bareme) => setConfigNiveaux(prev => ({ ...prev, [niveau]: { ...configNiveau(niveau), bareme } }));
   const addPeriodeNiveau = (niveau, nom) => {
     if (!nom.trim()) return;
+    if (configNiveau(niveau).periodes.some(p => sansAccent(p) === sansAccent(nom))) { window.alert(`La période « ${nom.trim()} » existe déjà.`); return; }
     setConfigNiveaux(prev => ({ ...prev, [niveau]: { ...configNiveau(niveau), periodes: [...configNiveau(niveau).periodes, nom.trim()] } }));
   };
   const renamePeriodeNiveau = (niveau, index, val) => {
     const ancien = configNiveau(niveau).periodes[index];
+    if (!val) { window.alert("Le nom de la période ne peut pas être vide. Pour l'enlever, utilisez la corbeille à côté."); return false; }
+    if (configNiveau(niveau).periodes.some((p, i) => i !== index && sansAccent(p) === sansAccent(val))) { window.alert(`La période « ${val} » existe déjà : deux périodes ne peuvent pas avoir le même nom (leurs notes seraient mélangées).`); return false; }
     setConfigNiveaux(prev => ({ ...prev, [niveau]: { ...configNiveau(niveau), periodes: configNiveau(niveau).periodes.map((p, i) => i === index ? val : p) } }));
-    if (ancien && ancien !== val) {
+    if (ancien !== val) {
       const idsEleves = new Set(students.filter(s => niveauDe(s.classeId) === niveau).map(s => s.id));
       setNotes(prev => prev.map(n => (idsEleves.has(n.studentId) && n.trimestre === ancien) ? { ...n, trimestre: val } : n));
       setConduites(prev => prev.map(cd => (idsEleves.has(cd.studentId) && cd.trimestre === ancien) ? { ...cd, trimestre: val } : cd));
@@ -1089,8 +1629,13 @@ export default function App() {
     const nouvelle = anneeEnAttente;
     if (!nouvelle || nouvelle === config.anneeScolaire) { setAnneeEnAttente(null); return; }
     const anneeQuittee = config.anneeScolaire;
-    const archiveExistante = archives[nouvelle];
-    const donneesCibles = archiveExistante || { notes: [], paiements: [], paieHist: [], depenses: [], materiels: [], studentClasses: null, configNiveaux: null, matieresConfig: null, tranchesEcole: null };
+    let archiveExistante = archives[nouvelle];
+    const versAvant = nouvelle > anneeQuittee;
+    // Année ouverte trop tôt puis quittée (vide) : on propose de refaire le passage de classe avec les moyennes d'aujourd'hui.
+    const nonVide = (l) => (l || []).length > 0;
+    if (archiveExistante && versAvant && !(archiveExistante.notes || []).some(n => n.note != null) && ![archiveExistante.paiements, archiveExistante.depenses, archiveExistante.paieHist, archiveExistante.conduites].some(nonVide)
+      && window.confirm(`L'année ${nouvelle} a déjà été ouverte, mais elle est encore vide (aucune note, aucun paiement).\n\nOK : refaire le passage en classe supérieure avec les moyennes actuelles de ${anneeQuittee}.\nAnnuler : reprendre les classes telles qu'elles étaient en ${nouvelle}.`)) archiveExistante = undefined;
+    const donneesCibles = archiveExistante || { notes: [], paiements: [], paieHist: [], depenses: [], materiels: (archives[nouvelle] || {}).materiels || [], conduites: [], budgets: [], studentClasses: null, configNiveaux: null, matieresConfig: null, tranchesEcole: null };
 
     if (archiveExistante && !archiveExistante.studentClasses) {
       if (!window.confirm(`Attention : les données de ${nouvelle} ont été archivées avant une correction technique importante. La classe de chaque élève, ainsi que les frais/barème/matières de cette année, pourraient ne pas être restaurés fidèlement — vérifiez-les manuellement après le changement si besoin.\n\nContinuer quand même ?`)) return;
@@ -1100,7 +1645,7 @@ export default function App() {
     const studentClassesQuittee = {};
     const studentStatutsQuittee = {};
     students.forEach(s => { studentClassesQuittee[s.id] = s.classeId; studentStatutsQuittee[s.id] = s.statut || "Nouveau"; });
-    setArchives(prev => ({ ...prev, [anneeQuittee]: { notes, paiements, paieHist, depenses, materiels, studentClasses: studentClassesQuittee, studentStatuts: studentStatutsQuittee, configNiveaux, matieresConfig, tranchesEcole } }));
+    setArchives(prev => ({ ...prev, [anneeQuittee]: { notes, paiements, paieHist, depenses, materiels, conduites, budgets, studentClasses: studentClassesQuittee, studentStatuts: studentStatutsQuittee, configNiveaux, matieresConfig, tranchesEcole } }));
 
     if (donneesCibles.studentClasses) {
       // On a déjà visité cette année auparavant : on restaure exactement la classe de chacun telle qu'elle était, sans recalculer.
@@ -1109,7 +1654,7 @@ export default function App() {
         // Statut (Nouveau/Ancien) tel qu'il était durant cette année, si on l'avait mémorisé ; sinon on ne touche à rien.
         return donneesCibles.studentStatuts && donneesCibles.studentStatuts[s.id] ? { ...restaure, statut: donneesCibles.studentStatuts[s.id] } : restaure;
       }));
-    } else {
+    } else if (versAvant) {
       // Première fois qu'on atteint cette année : on calcule le passage en classe supérieure selon la moyenne annuelle.
       // La filière du lycée est conservée (11ème SM → 12ème SM → TSM ; 11ème SE → 12ème SE → TSE).
       const niveauxOrdonnes = [];
@@ -1139,10 +1684,14 @@ export default function App() {
     setPaieHist(donneesCibles.paieHist || []);
     setDepenses(donneesCibles.depenses || []);
     setMateriels(donneesCibles.materiels || []);
+    // (Les archives faites avant décembre 2026 ne contiennent ni conduites ni budgets : dans ce cas on laisse ceux affichés.)
+    if (donneesCibles.conduites) setConduites(donneesCibles.conduites);
+    if (donneesCibles.budgets) setBudgets(donneesCibles.budgets);
     // Étape 2 : réglages (frais, barème, matières, tranches) — restaurés si l'année a déjà été visitée, sinon on garde ceux en cours comme point de départ de la nouvelle année.
     if (donneesCibles.configNiveaux) setConfigNiveaux(donneesCibles.configNiveaux);
     if (donneesCibles.matieresConfig) setMatieresConfig(donneesCibles.matieresConfig);
     if (donneesCibles.tranchesEcole) setTranchesEcole(donneesCibles.tranchesEcole);
+    noter(`Changement d'année scolaire : ${anneeQuittee} → ${nouvelle}`);
     setConfig(prev => ({ ...prev, anneeScolaire: nouvelle }));
     setAnneeEnAttente(null);
   };
@@ -1150,6 +1699,8 @@ export default function App() {
     const n = students.filter(s => s.classeId === id).length;
     if (n > 0) { window.alert(`Impossible de supprimer cette classe : ${n} élève(s) y sont encore inscrit(s). Déplacez-les d'abord vers une autre classe.`); return; }
     const classe = classes.find(c => c.id === id);
+    const anciennes = Object.entries(archives).filter(([, a]) => a && a.studentClasses && Object.values(a.studentClasses).includes(id)).map(([an]) => an);
+    if (!window.confirm(`Supprimer la classe « ${classe?.nom} » ?${anciennes.length ? `\n\nAttention : des élèves y étaient inscrits en ${anciennes.join(", ")}. En revenant sur ces années, ils apparaîtraient sans classe.` : ""}\n\nElle pourra être restaurée depuis la Corbeille.`)) return;
     if (classe) envoyerCorbeille("classe", classe, `Classe : ${classe.nom}`);
     setClasses(prev => prev.filter(c => c.id !== id));
     if (classeSelectionnee === id) setClasseSelectionnee(null);
@@ -1214,7 +1765,8 @@ export default function App() {
     setCopieCibles([]);
   };
   const saveMatiere = (niveau) => {
-    if (!matiereForm.nom || !matiereForm.coef) return;
+    if (!matiereForm.nom || !matiereForm.nom.trim() || !matiereForm.coef) return;
+    if ((matieresConfig[niveau] || []).some(m => m.id !== matiereForm.id && sansAccent(m.nom) === sansAccent(matiereForm.nom))) { window.alert(`La matière « ${matiereForm.nom.trim()} » existe déjà pour ce niveau.`); return; }
     setMatieresConfig(prev => {
       const list = prev[niveau] || [];
       const updated = matiereForm.id ? list.map(m => m.id === matiereForm.id ? matiereForm : m) : [...list, { ...matiereForm, id: uid("mt") }];
@@ -1269,16 +1821,14 @@ export default function App() {
   };
   const noteDe = (studentId, matiereId, trimestre) => {
     if (trimestre === "ANNUEL") {
-      const classeIdEleve = students.find(s => s.id === studentId)?.classeId;
-      const periodesClasse = configNiveau(niveauDe(classeIdEleve)).periodes;
-      const vals = periodesClasse.map(per => notes.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === per)?.note).filter(v => v != null);
-      return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const vals = configNiveau(niveauDe(indexParId(students).get(studentId)?.classeId)).periodes.map(per => valeurNote(notes, studentId, matiereId, per)).filter(v => v != null);
+      return vals.length ? moyenneMatiere(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
     }
-    return notes.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === trimestre)?.note ?? null;
+    return valeurNote(notes, studentId, matiereId, trimestre);
   };
   const rangMatiere = (matiereId, trimestre, studentId) => {
-    const classeId = students.find(s => s.id === studentId)?.classeId;
-    const eleves = students.filter(s => s.classeId === classeId);
+    const classeId = indexParId(students).get(studentId)?.classeId;
+    const eleves = students.filter(s => s.classeId === classeId && eligiblePourListes(s));
     const valeurs = eleves.map(s => ({ id: s.id, v: noteDe(s.id, matiereId, trimestre) })).filter(x => x.v != null);
     const mine = valeurs.find(x => x.id === studentId)?.v;
     if (mine == null) return "—";
@@ -1294,12 +1844,11 @@ export default function App() {
       const n = noteDe(studentId, m.id, trimestre);
       if (n != null) { sc += Number(m.coef); sp += n * Number(m.coef); }
     });
-    return sc ? sp / sc : null;
+    return sc ? moyenneJuste(sp / sc) : null;
   };
   const classementClasse = (classeId, trimestre) => {
-    const eleves = students.filter(s => s.classeId === classeId);
-    return eleves.map(s => ({ student: s, moyenne: moyenneEleve(s.id, classeId, trimestre) }))
-      .sort((a, b) => { if (a.moyenne == null) return 1; if (b.moyenne == null) return -1; return b.moyenne - a.moyenne; });
+    const eleves = students.filter(s => s.classeId === classeId && eligiblePourListes(s)); // seulement les élèves passés à la comptabilité
+    return eleves.map(s => ({ student: s, moyenne: moyenneEleve(s.id, classeId, trimestre) })).sort(parMoyenne);
   };
   const rangGeneral = (studentId, classeId, trimestre) => {
     const classement = classementClasse(classeId, trimestre).filter(x => x.moyenne != null);
@@ -1327,8 +1876,15 @@ export default function App() {
     if (aDesPaiements && !window.confirm("Des paiements existent déjà pour cette tranche. La supprimer ne les efface pas, mais son nom n'apparaîtra plus. Continuer ?")) return;
     setTranchesEcole(prev => prev.filter(t => t.id !== id));
   };
+  // Numéros de reçu définitifs : supprimer un paiement ne décale plus les numéros des reçus déjà remis aux parents.
+  const figerNumeros = (l) => {
+    if (l.every(p => p.numero)) return l;
+    let max = l.reduce((m, p) => Math.max(m, p.numero || 0), 0);
+    return max === 0 ? l.map((p, i) => ({ ...p, numero: i + 1 })) : l.map(p => p.numero ? p : { ...p, numero: ++max });
+  };
   const enregistrerPaiement = () => {
-    if (!paieForm.studentId || !paieForm.trancheId || !paieForm.montant) return;
+    if (!paieForm.studentId || !paieForm.trancheId || !paieForm.montant) { window.alert("Choisissez l'élève, la tranche et le montant."); return; }
+    if (!(Number(paieForm.montant) > 0)) { window.alert("Le montant doit être supérieur à zéro."); return; }
     const el = students.find(s => s.id === paieForm.studentId);
     const reste = studentReste(el);
     if (Number(paieForm.montant) > reste) {
@@ -1340,12 +1896,23 @@ export default function App() {
       return;
     }
     const id = uid("p");
-    setPaiements(prev => [...prev, { id, ...paieForm, montant: Number(paieForm.montant), date: today }]);
+    setPaiements(prev => { const l = figerNumeros(prev); return [...l, { id, ...paieForm, montant: Number(paieForm.montant), date: today, numero: l.reduce((m, p) => Math.max(m, p.numero), 0) + 1 }]; });
+    noter(`Paiement enregistré : ${fmt(paieForm.montant)} — ${el.prenoms} ${el.nom} (${el.matricule || "sans matricule"})`);
     setPaieForm({ studentId: "", trancheId: "", montant: "", mode: "Espèces" });
     setTranscriptVocalPaiement("");
     setRecuId(id);
   };
   const [paiementEnEdition, setPaiementEnEdition] = useState(null);
+  // Garde des sélections valables : classe supprimée, période renommée ou classe en semestres (sinon l'écran affichait une classe ou une période vide).
+  useEffect(() => {
+    if (!dataLoaded || !classes.length) return;
+    const ids = new Set(classes.map(c => c.id)), p = classes[0].id;
+    [[saisieClasse, setSaisieClasse], [bulClasse, setBulClasse], [listeClasseId, setListeClasseId], [statSaisieClasse, setStatSaisieClasse], [resultatClasse, setResultatClasse], [suiviClasse, setSuiviClasse], [redevablesClasse, setRedevablesClasse], [rappelClasse, setRappelClasse]].forEach(([v, fixer]) => { if (!ids.has(v)) fixer(p); });
+    const per = configNiveau(niveauDe(ids.has(bulClasse) ? bulClasse : p)).periodes;
+    if (bulTrimestre !== "ANNUEL" && !per.includes(bulTrimestre)) setBulTrimestre(per[0] || "ANNUEL");
+    if (statSaisiePeriode && !configNiveau(niveauDe(statSaisieClasse)).periodes.includes(statSaisiePeriode)) setStatSaisiePeriode("");
+    if (resultatPeriode && resultatPeriode !== "ANNUEL" && !resultatAnnee && !configNiveau(niveauDe(resultatClasse)).periodes.includes(resultatPeriode)) setResultatPeriode("");
+  }, [dataLoaded, classes, configNiveaux, bulClasse, bulTrimestre, statSaisieClasse, resultatClasse]);
   const demarrerEcouteVocalePaiement = () => {
     const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!Reco) { window.alert("La reconnaissance vocale n'est pas disponible sur ce navigateur. Utilisez Google Chrome pour cette fonctionnalité."); return; }
@@ -1372,6 +1939,7 @@ export default function App() {
   const modifierPaiement = (id, nouveauMontant) => {
     const p = paiements.find(x => x.id === id);
     if (!p) return;
+    if (!(Number(nouveauMontant) > 0)) { window.alert("Le montant doit être supérieur à zéro. Pour annuler ce paiement, utilisez la corbeille à côté."); return; }
     const el = students.find(s => s.id === p.studentId);
     const resteHorsCePaiement = studentReste(el) + Number(p.montant);
     if (Number(nouveauMontant) > resteHorsCePaiement) {
@@ -1382,6 +1950,7 @@ export default function App() {
       }
       return;
     }
+    if (Number(nouveauMontant) !== Number(p.montant)) noter(`Paiement modifié : ${fmt(p.montant)} → ${fmt(nouveauMontant)} — ${el ? `${el.prenoms} ${el.nom}` : "élève inconnu"}`);
     setPaiements(prev => prev.map(x => x.id === id ? { ...x, montant: Number(nouveauMontant) } : x));
     setPaiementEnEdition(null);
   };
@@ -1393,8 +1962,8 @@ export default function App() {
       const dernier = paiements.filter(p => p.studentId === paiement.studentId).length === 1;
       if (elP && dernier && !estBoursier(elP) && !elP.excluStats && !window.confirm(`C'est le seul paiement de ${elP.prenoms} ${elP.nom}. Sans paiement (et sans être boursier), cet élève disparaîtra des listes (saisie de notes, bulletins, liste de classe, redevables). Ses notes ne sont pas effacées et réapparaîtront dès qu'un paiement sera enregistré ou le paiement restauré.\n\nContinuer la suppression ?`)) return;
     }
-    if (paiement) { const el = students.find(s => s.id === paiement.studentId); envoyerCorbeille("paiement", paiement, `Paiement de ${el ? `${el.prenoms} ${el.nom}` : "élève inconnu"} — ${fmt(paiement.montant, config.devise)}`); }
-    setPaiements(prev => prev.filter(p => p.id !== id));
+    if (paiement) { const el = students.find(s => s.id === paiement.studentId); envoyerCorbeille("paiement", figerNumeros(paiements).find(p => p.id === id), `Paiement de ${el ? `${el.prenoms} ${el.nom}` : "élève inconnu"} — ${fmt(paiement.montant, config.devise)}`); }
+    setPaiements(prev => figerNumeros(prev).filter(p => p.id !== id));
     setRecuId(prev => prev === id ? null : prev);
   };
   const saveStaff = () => {
@@ -1405,6 +1974,7 @@ export default function App() {
   };
   const deleteStaff = (id) => {
     const staffMember = staff.find(s => s.id === id);
+    if (!window.confirm(`Supprimer ${staffMember?.nom || "cet employé"} et ses paies ? Tout pourra être restauré depuis la Corbeille.`)) return;
     if (staffMember) envoyerCorbeille("staff", { staffMember, paieHist: paieHist.filter(p => p.staffId === id) }, `Personnel : ${staffMember.nom}`);
     setStaff(prev => prev.filter(s => s.id !== id));
     setPaieHist(prev => prev.filter(p => p.staffId !== id));
@@ -1423,6 +1993,7 @@ export default function App() {
   };
   const deleteDepense = (id) => {
     const d = depenses.find(x => x.id === id);
+    if (!window.confirm("Supprimer cette dépense ? Elle pourra être restaurée depuis la Corbeille.")) return;
     if (d) envoyerCorbeille("depense", d, `Dépense : ${d.categorie} — ${fmt(d.montant, config.devise)}`);
     setDepenses(prev => prev.filter(x => x.id !== id));
   };
@@ -1447,20 +2018,70 @@ export default function App() {
   const saveMateriel = () => {
     if (!materielForm.nom || !materielForm.quantite) return;
     if (materielForm.id) setMateriels(prev => prev.map(m => m.id === materielForm.id ? materielForm : m));
-    else setMateriels(prev => [...prev, { ...materielForm, id: uid("mat") }]);
+    else setMateriels(prev => [...prev, { dateEntree: today, ...materielForm, id: uid("mat") }]);
     setMaterielForm(null);
   };
   const deleteMateriel = (id) => {
     const m = materiels.find(x => x.id === id);
+    if (!window.confirm(`Supprimer « ${m?.nom || "ce matériel"} » ? Il pourra être restauré depuis la Corbeille.`)) return;
     if (m) envoyerCorbeille("materiel", m, `Matériel : ${m.nom}`);
     setMateriels(prev => prev.filter(x => x.id !== id));
   };
 
   /* ---------- Logo de l'établissement ---------- */
   const handleLogo = (file) => {
-    const reader = new FileReader();
-    reader.onload = () => setConfig(prev => ({ ...prev, logo: reader.result }));
-    reader.readAsDataURL(file);
+    lireImage(file, 400, "image/png").then(logo => setConfig(prev => ({ ...prev, logo }))).catch(() => window.alert("Ce logo est illisible. Essayez une image JPG ou PNG."));
+  };
+  /* ---------- Mot de passe de la comptabilité ---------- */
+  // Mot de passe oublié : dans Supabase (table app_state, ligne main, colonne data → config), ajouter "comptaPassword": "un-mot-provisoire" ; il redevient valable et sera à nouveau remplacé par une empreinte.
+  const mdpComptaJuste = async (mdp) => {
+    if (config.comptaPassword) return mdp === config.comptaPassword;
+    const c = config.comptaSecret; if (!c || !chiffrementPossible()) return false;
+    return (await empreinteMdp(mdp, c.sel, c.tours)).hache === c.hache;
+  };
+  const changerMdpCompta = async (mdp) => {
+    const secret = chiffrementPossible() ? await empreinteMdp(mdp) : null;
+    setConfig(prev => { const { comptaPassword, comptaSecret, ...reste } = prev; return secret ? { ...reste, comptaSecret: secret } : { ...reste, comptaPassword: mdp }; });
+  };
+  /* ---------- Mot de passe de connexion (compte unique de l'école) ---------- */
+  const deconnecterAutres = async () => { const { error } = await supabase.auth.signOut({ scope: "others" }); return !error; };
+  const changerMdpConnexion = async (nouveau, ancien) => {
+    const mail = session && session.user && session.user.email;
+    if (!mail || !ancien) return "Tapez d'abord le mot de passe actuel.";
+    const reseau = (e) => /fetch|network|failed|timeout/i.test((e && e.message) || "");
+    const { error: e1 } = await supabase.auth.signInWithPassword({ email: mail, password: ancien });
+    if (e1) return reseau(e1) ? "Pas de connexion internet. Rien n'a été changé." : "Le mot de passe actuel est incorrect.";
+    const { error: e2 } = await supabase.auth.updateUser({ password: nouveau });
+    if (e2) return reseau(e2) ? "Pas de connexion internet. Rien n'a été changé." : /different|same/i.test(e2.message || "") ? "Choisissez un mot de passe différent de l'actuel." : /weak|short|least|contain/i.test(e2.message || "") ? "Mot de passe trop simple : mélangez majuscules, minuscules, chiffres et signes." : `Refusé : ${e2.message}`;
+    noter("Mot de passe de connexion changé");
+    if (!(await deconnecterAutres())) window.alert("Le mot de passe est changé, mais les autres appareils n'ont pas pu être déconnectés. Utilisez le bouton « Déconnecter tous les autres appareils ».");
+    return true;
+  };
+  /* ---------- Sauvegarde complète / restauration ---------- */
+  const allegerPhotos = async () => {
+    const lourdes = students.filter(x => x.photo && x.photo.length > 60000); const petites = {};
+    for (const x of lourdes) { try { const p = await reduireImage(x.photo, 360); if (p.length < x.photo.length) petites[x.id] = p; } catch (e) {} }
+    let logo = null; if (config.logo && config.logo.length > 150000) { try { const l = await reduireImage(config.logo, 400, "image/png"); if (l.length < config.logo.length) logo = l; } catch (e) {} }
+    setStudents(prev => prev.map(x => petites[x.id] ? { ...x, photo: petites[x.id] } : x)); if (logo) setConfig(prev => ({ ...prev, logo }));
+    window.alert(`${Object.keys(petites).length + (logo ? 1 : 0)} image(s) allégée(s).`);
+  };
+  const telechargerSauvegarde = (prefixe = "sauvegarde") => {
+    const { comptaPassword, comptaSecret, ...cfg } = etatRef.current.config; const d = new Date();
+    telecharger(`${prefixe}-carmel-${today}-${String(d.getHours()).padStart(2, "0")}h${String(d.getMinutes()).padStart(2, "0")}.json`, JSON.stringify({ application: "le-cahier", version: 1, date: d.toISOString(), donnees: { ...etatRef.current, config: cfg } }), "application/json");
+    try { localStorage.setItem("cahier-derniere-sauvegarde", d.toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" })); } catch (e) {}
+  };
+  const restaurerSauvegarde = async (file) => {
+    let o = null; try { o = JSON.parse(await file.text()); } catch (e) {}
+    const d = o && o.application === "le-cahier" && o.donnees;
+    if (!d || !["students", "classes", "notes", "paiements"].every(k => Array.isArray(d[k])) || !d.config) { window.alert("Ce fichier n'est pas une sauvegarde de l'application. Rien n'a été modifié."); return; }
+    const resume = (e) => `${e.students.length} élèves, ${e.notes.length} notes, ${e.paiements.length} paiements (année ${e.config.anneeScolaire})`;
+    const rep = window.prompt(`Remplacer TOUTES les données actuelles par la sauvegarde du ${o.date ? new Date(o.date).toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" }) : "?"} ?\n\nActuellement : ${resume(etatRef.current)}\nSauvegarde : ${resume(d)}\n\nUne copie de l'état actuel sera d'abord téléchargée.\nPour confirmer, tapez RESTAURER`);
+    if (!rep || rep.trim().toUpperCase() !== "RESTAURER") return;
+    telechargerSauvegarde("avant-restauration");
+    CLES_DONNEES.forEach(k => { if (k !== "config" && k !== "journal" && d[k] !== undefined) setters[k](d[k]); });
+    setConfig(prev => ({ ...prev, ...d.config, comptaPassword: prev.comptaPassword, comptaSecret: prev.comptaSecret }));
+    noter(`Restauration complète depuis une sauvegarde du ${o.date ? new Date(o.date).toLocaleString("fr-FR") : "?"}`);
+    window.alert("Sauvegarde restaurée. Attendez la fin de l'enregistrement avant de fermer la page.");
   };
 
   /* ---------- Écran de connexion principal ---------- */
@@ -1471,8 +2092,9 @@ export default function App() {
   if (!session) {
     const seConnecter = async () => {
       setPwdErr(false);
-      const { error } = await supabase.auth.signInWithPassword({ email, password: pwd });
-      if (error) setPwdErr(true);
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: pwd });
+      if (error) setPwdErr(/fetch|network|failed|timeout/i.test(error.message || "") ? "Pas de connexion internet. Vérifiez le réseau puis réessayez." : "E-mail ou mot de passe incorrect.");
+      else setPwd("");
     };
     return (
       <div className="f-body" style={{ minHeight: "100vh", background: C.ink, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
@@ -1488,9 +2110,8 @@ export default function App() {
           <Input type="password" placeholder="Mot de passe" value={pwd} onChange={e => { setPwd(e.target.value); setPwdErr(false); }}
             onKeyDown={e => e.key === "Enter" && seConnecter()}
             style={{ width: "100%", marginBottom: 10, boxSizing: "border-box" }} />
-          {pwdErr && <div style={{ color: C.rose, fontSize: 12, marginBottom: 8 }}>E-mail ou mot de passe incorrect.</div>}
+          {pwdErr && <div style={{ color: C.rose, fontSize: 12, marginBottom: 8 }}>{pwdErr}</div>}
           <Btn style={{ width: "100%", justifyContent: "center" }} onClick={seConnecter}><Lock size={14} /> Se connecter</Btn>
-          <div style={{ fontSize: 10, color: C.textSoft, marginTop: 12 }}>Le compte se crée depuis le tableau de bord Supabase (Authentication → Users).</div>
         </Card>
       </div>
     );
@@ -1504,7 +2125,9 @@ export default function App() {
           <div style={{ fontSize: 40, marginBottom: 10 }}>🔒</div>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8, color: C.text }}>Enregistrement suspendu par sécurité</div>
           <div style={{ fontSize: 13, color: C.textSoft, marginBottom: 18 }}>
-            Les données ont été modifiées depuis un autre appareil ou un autre onglet. Pour ne rien écraser, cette page n'enregistre plus. Rechargez pour récupérer la version la plus récente, puis refaites vos dernières modifications s'il y en a.
+            {conflit === "annee"
+              ? "L'année scolaire a été changée sur un autre appareil pendant que vous travailliez. Pour ne pas mélanger deux années, cette page n'enregistre plus. Vos dernières modifications sont gardées sur cet appareil."
+              : "La même information a été modifiée en même temps, avec deux valeurs différentes, sur un autre appareil. Pour ne rien écraser, cette page s'est arrêtée. Vos dernières modifications sont gardées ici : après le rechargement, l'application vous proposera de les récupérer."}
           </div>
           <button onClick={() => { saveStatusRef.current = "reload"; window.location.reload(); }} style={{ background: C.ink, color: "#fff", border: "none", borderRadius: 10, padding: "10px 22px", fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Recharger les données</button>
         </div>
@@ -1530,7 +2153,7 @@ export default function App() {
   }
 
   if (!dataLoaded) {
-    return <div className="f-body" style={{ minHeight: "100vh", background: C.paper, display: "flex", alignItems: "center", justifyContent: "center" }}>{FONTS}Chargement des données…</div>;
+    return <div className="f-body" style={{ minHeight: "100vh", background: C.paper, display: "flex", alignItems: "center", justifyContent: "center", flexDirection: "column", gap: 8 }}>{FONTS}<style>{`@keyframes apparait{to{opacity:1}}`}</style><div>Chargement des données…</div><div style={{ fontSize: 12, color: C.textSoft, opacity: 0, animation: "apparait .4s 8s forwards" }}>Connexion lente : patientez, ne fermez pas la page.</div></div>;
   }
 
 
@@ -1552,7 +2175,7 @@ export default function App() {
   const renderListeClasse = () => {
     if (!classes.length) return <Card><div style={{ textAlign: "center", color: C.textSoft, padding: 20 }}>Aucune classe n'existe encore — créez-en une dans le menu Classes.</div></Card>;
     const classeListe = classes.find(c => c.id === listeClasseId) || classes[0];
-    const elevesListe = students.filter(s => s.classeId === classeListe.id && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+    const elevesListe = students.filter(s => s.classeId === classeListe.id && eligiblePourListes(s)).sort(parPrenoms);
     return (
       <div>
         <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
@@ -1564,7 +2187,7 @@ export default function App() {
             elevesListe.map((s, i) => [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, s.sexe, s.parent || "", s.telephone])
           )}><Download size={13} /> Exporter vers Excel</Btn>
         </div>
-        <div className="no-print" style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Figurent ici les élèves ayant déjà effectué un versement, ainsi que les boursiers et les élèves signalés en case discrète.</div>
+        <div className="no-print" style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Figurent ici les élèves passés à la comptabilité.</div>
 
         <Card className="print-area">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 4 }}>
@@ -1627,7 +2250,7 @@ export default function App() {
           <tbody>
             {[...corbeille].reverse().map(item => (
               <tr key={item.id}>
-                <Td>{item.dateSuppression}</Td>
+                <Td>{dateFr(item.dateSuppression)}</Td>
                 <Td style={item.anneeScolaire && item.anneeScolaire !== config.anneeScolaire ? { color: C.rose, fontWeight: 700 } : {}}>{item.anneeScolaire || "—"}</Td>
                 <Td style={{ textTransform: "capitalize" }}>{item.type}</Td>
                 <Td style={{ fontWeight: 600 }}>{item.label}</Td>
@@ -1653,7 +2276,7 @@ export default function App() {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 12 }}>
         <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ fontSize: 24, color: C.ink, fontWeight: 600 }}>{students.length}</div><div style={{ fontSize: 11, color: C.textSoft }}>élèves inscrits</div></Card>
         <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ fontSize: 24, color: C.brass, fontWeight: 600 }}>{classes.length}</div><div style={{ fontSize: 11, color: C.textSoft }}>classes</div></Card>
-        <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ fontSize: 24, color: C.sage, fontWeight: 600 }}>{notes.filter(n => students.some(s => s.id === n.studentId)).length}</div><div style={{ fontSize: 11, color: C.textSoft }}>notes saisies</div></Card>
+        <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ fontSize: 24, color: C.sage, fontWeight: 600 }}>{notes.filter(n => n.note != null && indexParId(students).has(n.studentId)).length}</div><div style={{ fontSize: 11, color: C.textSoft }}>notes saisies</div></Card>
         <Card style={{ textAlign: "center" }}>
           <div className="f-mono" style={{ fontSize: 24, color: C.textSoft, fontWeight: 600 }}>••••</div>
           <div style={{ fontSize: 11, color: C.textSoft }}>infos financières réservées au comptable</div>
@@ -1668,6 +2291,7 @@ export default function App() {
       (`${s.prenoms} ${s.nom} ${s.matricule}`.toLowerCase().includes(eleveSearch.toLowerCase()))
     );
     list = [...list].sort((a, b) => {
+      if (eleveSort.champ === "prenoms") return parPrenoms(a, b) * eleveSort.dir;
       const va = eleveSort.champ === "classe" ? (classes.find(c => c.id === a.classeId)?.nom || "") : a[eleveSort.champ];
       const vb = eleveSort.champ === "classe" ? (classes.find(c => c.id === b.classeId)?.nom || "") : b[eleveSort.champ];
       return String(va).localeCompare(String(vb)) * eleveSort.dir;
@@ -1774,7 +2398,7 @@ export default function App() {
   };
 
   const renderClasses = () => {
-    const selStudents = classeSelectionnee ? students.filter(s => s.classeId === classeSelectionnee) : [];
+    const selStudents = classeSelectionnee ? students.filter(s => s.classeId === classeSelectionnee).sort(parPrenoms) : [];
     return (
       <div>
         <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Classes</div>
@@ -1828,7 +2452,7 @@ export default function App() {
           {classes.map(c => (
             <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: `1px solid ${C.line}`, flexWrap: "wrap" }}>
               <div style={{ flex: 1, minWidth: 140, fontWeight: 600 }}>{c.nom}</div>
-              <ChampNiveau valeur={c.niveau || ""} onValider={(v) => changerNiveauClasse(c.id, v)} />
+              <ChampValide valeur={c.niveau || ""} placeholder="Niveau (ex : 1ère)" style={{ width: 130 }} onValider={(v) => changerNiveauClasse(c.id, v)} />
               <Input placeholder="Cycle (ex : Secondaire)" value={c.cycle || ""} onChange={e => setClasses(prev => prev.map(x => x.id === c.id ? { ...x, cycle: e.target.value } : x))} style={{ width: 150 }} />
               <span style={{ fontSize: 11, color: C.textSoft }}>{classStats(c.id).total} élève(s)</span>
               <Btn kind="ghost" onClick={() => setClasseSelectionnee(c.id)}>Voir la liste</Btn>
@@ -1881,7 +2505,7 @@ export default function App() {
                   </div>
                   {cfg.periodes.map((p, i) => (
                     <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, padding: "3px 0" }}>
-                      <Input value={p} onChange={e => renamePeriodeNiveau(niveauConfigOuvert, i, e.target.value)} style={{ flex: 1 }} />
+                      <ChampValide valeur={p} onValider={v => renamePeriodeNiveau(niveauConfigOuvert, i, v)} style={{ flex: 1 }} />
                       <button onClick={() => deletePeriodeNiveau(niveauConfigOuvert, i)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={13} color={C.rose} /></button>
                     </div>
                   ))}
@@ -1945,7 +2569,7 @@ export default function App() {
             </div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr><Th>Nom</Th><Th>Sexe</Th><Th>Matricule</Th><Th>Parent</Th></tr></thead>
-              <tbody>{[...selStudents].sort((a, b) => a.prenoms.localeCompare(b.prenoms)).map(s => (
+              <tbody>{[...selStudents].sort(parPrenoms).map(s => (
                 <tr key={s.id}><Td style={{ fontWeight: 600 }}>{s.prenoms} {s.nom}</Td><Td>{s.sexe}</Td><Td className="f-mono">{s.matricule}</Td><Td>{s.parent}</Td></tr>
               ))}</tbody>
             </table>
@@ -1961,83 +2585,110 @@ export default function App() {
     const matieres = matieresConfig[niveauSaisie] || [];
     const classeSaisie = classes.find(c => c.id === saisieClasse);
     const periodesClasse = configNiveau(niveauSaisie).periodes;
-    const eleves = students.filter(s => s.classeId === saisieClasse && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
-    const noteA = (studentId, matiereId, periode) => notes.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === periode)?.note ?? null;
+    const eleves = students.filter(s => s.classeId === saisieClasse && eligiblePourListes(s)).sort(parPrenoms);
+    const noteA = (studentId, matiereId, periode) => valeurNote(notes, studentId, matiereId, periode);
 
-    // 1ère à 6ème : une seule fiche en paysage, toutes les matières de la classe, note de composition uniquement.
-    const fichePrimaire = cycleDeNiveau(niveauSaisie) === "primaire";
+    // Fiche complète (toutes les classes) : en paysage, tous les élèves en lignes et toutes les matières en colonnes, pour une période.
+    // De la 7ème à la Terminale, l'ancienne fiche d'une seule matière (MCours, MCompo, MG) reste disponible.
+    const cycleSaisie = cycleDeNiveau(niveauSaisie);
+    const secondaire = cycleSaisie === "college" || cycleSaisie === "lycee";
+    const ficheComplete = !(secondaire && ficheParMatiere);
+    const baremeSaisie = configNiveau(niveauSaisie).bareme;
+    const periodeFiche = periodesClasse.includes(fichePeriode) ? fichePeriode : (periodesClasse[0] || "");
+
+    const telechargerFicheExcel = () => {
+      if (!matieres.length || !periodeFiche) { window.alert("Configurez d'abord les matières et les périodes de ce niveau (menu Classes)."); return; }
+      if (!eleves.length) { window.alert("Aucun élève dans cette classe."); return; }
+      const fichier = construireFicheExcel({ config, classe: classeSaisie, periode: periodeFiche, bareme: baremeSaisie, matieres, eleves, noteDe: ficheAvecNotes ? (eid, mid) => noteA(eid, mid, periodeFiche) : null });
+      telecharger(`Fiche de notes ${classeSaisie.nom} - ${periodeFiche}.xlsx`, fichier, fichier.type);
+    };
+    const importerFiches = async (fichiers) => {
+      const liste = Array.from(fichiers || []); if (!liste.length) return;
+      const contexte = { eligible: eligiblePourListes, classes, students, notes, config, matieresDe: (cid) => matieresConfig[niveauDe(cid)] || [], configDe: (cid) => configNiveau(niveauDe(cid)) };
+      const lus = [];
+      for (const f of liste) {
+        try {
+          if (f.size > 15e6) throw new Error("fichier trop volumineux.");
+          const feuilles = /\.(csv|txt)$/i.test(f.name) ? [{ nom: f.name, grille: parseCSV(await lireTexteFichier(f)) }] : await lireClasseur(await f.arrayBuffer());
+          const analyse = analyserFicheRemplie(feuilles, contexte, { classeId: saisieClasse, periode: periodeFiche });
+          if (lus.some(x => x.analyse && x.analyse.classe.id === analyse.classe.id && x.analyse.periode === analyse.periode)) analyse.avertissements.push("Un autre fichier de cette liste concerne la même classe et la même période : en cas de différence, c'est ce dernier fichier qui compte.");
+          lus.push({ nom: f.name, analyse });
+        } catch (e) { lus.push({ nom: f.name, erreur: (e && e.message) || "fichier illisible." }); }
+      }
+      setDernierImport(null); setImportNotes(lus);
+    };
+    const validerImport = (avecRemplacements) => {
+      const bons = importNotes.filter(x => x.analyse);
+      const m = new Map(); bons.forEach(x => [...x.analyse.nouvelles, ...(avecRemplacements ? x.analyse.differentes : [])].forEach(c => m.set(cleNote(c.studentId, c.matiereId, c.trimestre), c)));
+      const changements = [...m.values()];
+      setNotes(prev => appliquerNotes(prev, changements));
+      setDernierImport({ nb: changements.length, ou: [...new Set(bons.map(x => `${x.analyse.classe.nom} (${x.analyse.periode})`))].join(", "), retour: changements.map(c => ({ ...c, note: c.avant })) });
+      if (bons[0]) setSaisieClasse(bons[0].analyse.classe.id);
+      noter(`Import Excel : ${changements.length} note(s) — ${[...new Set(bons.map(x => `${x.analyse.classe.nom}, ${x.analyse.periode}`))].join(" ; ")}`);
+      setImportNotes(null); setFicheNotesView(false);
+    };
+    const annulerImport = () => {
+      if (!window.confirm(`Annuler cet import ? Les ${dernierImport.nb} note(s) concernées reviennent à leur valeur d'avant l'import.`)) return;
+      noter(`Import Excel annulé : ${dernierImport.nb} note(s) — ${dernierImport.ou}`); setNotes(prev => appliquerNotes(prev, dernierImport.retour)); setDernierImport(null);
+    };
+    const boutonImport = (
+      <label style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "8px 14px", borderRadius: 8, background: C.brass, color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}>
+        <Download size={13} style={{ transform: "rotate(180deg)" }} /> Importer une fiche Excel remplie
+        <input type="file" multiple accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style={{ display: "none" }} onChange={e => { const f = Array.from(e.target.files || []); e.target.value = ""; importerFiches(f); }} />
+      </label>
+    );
+    const panneauImport = importNotes && <ApercuImport fichiers={importNotes} onValider={validerImport} onAnnuler={() => setImportNotes(null)} />;
+
     if (ficheNotesView) {
+      const thF = { background: C.ink, color: "#fff", padding: "7px 4px", textAlign: "center", fontSize: 10.5, border: `1px solid ${C.ink}`, lineHeight: 1.2 };
+      const tdF = { padding: "8px 5px", border: "1px solid #8A958C" };
       return (
         <div>
-          {fichePrimaire && <style>{`@media print { @page { size: landscape; } }`}</style>}
-          <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-            <Btn kind="ghost" onClick={() => setFicheNotesView(false)}><X size={13} /> Fermer l'aperçu</Btn>
-            <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
-            <Btn kind="ghost" onClick={() => exportCSV(
-              `fiche-de-notes-${classeSaisie?.nom}.csv`,
-              fichePrimaire ? ["N°", "Prénoms et Nom", "Matricule", ...matieres.map(m => m.nom)] : ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"],
-              eleves.map((s, i) => fichePrimaire ? [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, ...matieres.map(() => "")] : [i + 1, `${s.prenoms} ${s.nom}`, s.matricule, s.sexe, "", "", ""])
-            )}><Download size={13} /> Exporter vers Excel</Btn>
-          </div>
-          <Card className="print-area">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 4 }}>
-              <div style={{ fontSize: 11.5, lineHeight: 1.7, fontWeight: 700 }}>
-                <div>{config.etablissement}</div>
-                {config.etablissementAdresse && <div>{config.etablissementAdresse}</div>}
-                {config.etablissementTels && <div>TÉLS : {config.etablissementTels}</div>}
-                {config.ire && <div>IRE : {config.ire}</div>}
-                {config.dpe && <div>DPE : {config.dpe}</div>}
-              </div>
-              <div style={{ width: 58, height: 58, borderRadius: "50%", border: `2px solid ${C.brass}`, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
-                {config.logo ? <img src={config.logo} alt="Logo" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <GraduationCap size={24} color={C.brass} />}
-              </div>
-              <div style={{ fontSize: 11.5, lineHeight: 1.7, fontWeight: 700, textAlign: "right" }}>
-                <div>RÉPUBLIQUE DE GUINÉE</div>
-                <div style={{ fontWeight: 400, fontSize: 10.5 }}>Travail – Justice – Solidarité</div>
-              </div>
+          {ficheComplete && <style>{`@media print { @page { size: A4 landscape; } }`}</style>}
+          <Card className="no-print">
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+              <Select value={saisieClasse} onChange={e => setSaisieClasse(e.target.value)}>{classes.map(c => <option key={c.id} value={c.id}>{c.nom}</option>)}</Select>
+              {ficheComplete && <Select value={periodeFiche} onChange={e => setFichePeriode(e.target.value)}>{periodesClasse.map(x => <option key={x} value={x}>{x}</option>)}</Select>}
+              {secondaire && <Select value={ficheParMatiere ? "1" : ""} onChange={e => setFicheParMatiere(!!e.target.value)}><option value="">Toutes les matières (paysage)</option><option value="1">Une seule matière : MCours, MCompo, MG</option></Select>}
+              {ficheComplete && <label style={{ fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={ficheAvecNotes} onChange={e => setFicheAvecNotes(e.target.checked)} /> Mettre aussi les notes déjà saisies</label>}
             </div>
-
-            <div className="f-display" style={{ textAlign: "center", fontWeight: 700, fontSize: 22, color: C.text, margin: "18px 0 14px", textTransform: "uppercase" }}>Fiche de notes</div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 16, fontWeight: 700 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
+              {ficheComplete
+                ? <Btn onClick={telechargerFicheExcel} style={{ background: C.sage }}><Download size={13} /> Télécharger en Excel (à remplir)</Btn>
+                : <Btn kind="ghost" onClick={() => exportCSV(`fiche-de-notes-${classeSaisie?.nom}.csv`, ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"], eleves.map((x, i) => [i + 1, `${x.prenoms} ${x.nom}`, x.matricule, x.sexe, "", "", ""]))}><Download size={13} /> Exporter vers Excel</Btn>}
+              {ficheComplete && boutonImport}
+              <Btn kind="ghost" onClick={() => { setFicheNotesView(false); setImportNotes(null); }}><X size={13} /> Fermer l'aperçu</Btn>
+            </div>
+            {ficheComplete && <div style={{ fontSize: 11.5, color: C.textSoft, marginTop: 10, lineHeight: 1.5 }}>Téléchargez la fiche, remplissez les cases blanches dans Excel, enregistrez, puis importez-la ici : la classe, la période, les élèves et les matières sont reconnus automatiquement. Vous pouvez importer plusieurs fiches à la fois.</div>}
+          </Card>
+          {panneauImport}
+          <Card className="print-area" style={{ background: "#fff" }}>
+            <EnTeteDoc config={config} titre="Fiche de notes" />
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 10, fontWeight: 700 }}>
               <div>Classe : {classeSaisie?.nom}</div>
-              {fichePrimaire
-                ? <div>Période : ………………………………… — Note de composition (sur {configNiveau(niveauSaisie).bareme})</div>
-                : <div>Matière : ……………………………………………………</div>}
+              {ficheComplete ? <><div>Période : {periodeFiche || "…………………………"}</div><div>{cycleSaisie === "primaire" ? "Note de composition" : "Notes"} sur {baremeSaisie}</div></> : <div>Matière : ……………………………………………………</div>}
             </div>
-
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, border: `1px solid ${C.text}` }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, border: `1px solid ${C.text}` }}>
               <thead><tr>
-                {fichePrimaire ? (<>
-                  {["N°", "Prénoms et Nom", "Matricule"].map(h => (
-                    <th key={h} style={{ background: C.ink, color: "#fff", padding: "8px 6px", textAlign: h === "Prénoms et Nom" ? "left" : "center", fontSize: 11, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>{h}</th>
-                  ))}
-                  {matieres.map(m => (
-                    <th key={m.id} style={{ background: C.ink, color: "#fff", padding: "6px 4px", textAlign: "center", fontSize: 10.5, border: `1px solid ${C.ink}`, lineHeight: 1.2 }}>
-                      {m.nom}<div style={{ fontWeight: 400, fontSize: 9, opacity: .85 }}>coef {m.coef}</div>
-                    </th>
-                  ))}
-                </>) : ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"].map(h => (
-                  <th key={h} style={{ background: C.ink, color: "#fff", padding: "8px 6px", textAlign: h === "Prénoms et Nom" ? "left" : "center", fontSize: 11, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>{h}</th>
-                ))}
+                <th style={{ ...thF, width: 28 }}>N°</th><th style={{ ...thF, textAlign: "left", paddingLeft: 6, whiteSpace: "nowrap", width: ficheComplete ? "1%" : undefined }}>PRÉNOMS ET NOM</th><th style={{ ...thF, width: 78 }}>MATRICULE</th>
+                {ficheComplete ? matieres.map(m => <th key={m.id} style={{ ...thF, width: `${(100 / matieres.length).toFixed(2)}%`, padding: "7px 2px", fontSize: matieres.length > 11 ? 8 : 10, overflowWrap: matieres.length > 13 ? "anywhere" : "normal" }}>{m.nom}<div style={{ fontWeight: 400, fontSize: 8.5, opacity: .85 }}>coef {m.coef}</div></th>)
+                  : ["SEXE", "MCOURS", "MCOMPO", "MG"].map(h => <th key={h} style={thF}>{h}</th>)}
               </tr></thead>
               <tbody>
-                {eleves.map((s, i) => (
-                  <tr key={s.id} style={{ pageBreakInside: "avoid" }}>
-                    <td style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{i + 1}</td>
-                    <td style={{ padding: "10px 6px", fontWeight: 600, whiteSpace: fichePrimaire ? "nowrap" : "normal", border: `1px solid ${C.line}` }}>{s.prenoms} {s.nom}</td>
-                    <td className="f-mono" style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{s.matricule}</td>
-                    {fichePrimaire ? matieres.map(m => <td key={m.id} style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>) : (<>
-                      <td style={{ padding: "10px 6px", textAlign: "center", border: `1px solid ${C.line}` }}>{s.sexe}</td>
-                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
-                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
-                      <td style={{ padding: "10px 6px", border: `1px solid ${C.line}` }}></td>
-                    </>)}
+                {eleves.map((x, i) => (
+                  <tr key={x.id} style={{ background: i % 2 ? "#F4F6F1" : "#fff" }}>
+                    <td style={{ ...tdF, textAlign: "center" }}>{i + 1}</td>
+                    <td style={{ ...tdF, fontWeight: 600, whiteSpace: ficheComplete ? "nowrap" : "normal" }}>{x.prenoms} {x.nom}</td>
+                    <td className="f-mono" style={{ ...tdF, textAlign: "center", fontSize: 11, whiteSpace: "nowrap" }}>{x.matricule}</td>
+                    {ficheComplete ? matieres.map(m => <td key={m.id} className="f-mono" style={{ ...tdF, textAlign: "center", fontWeight: 600, background: "#fff" }}>{ficheAvecNotes ? (noteA(x.id, m.id, periodeFiche) ?? "") : ""}</td>)
+                      : <><td style={{ ...tdF, textAlign: "center" }}>{x.sexe}</td><td style={tdF}></td><td style={tdF}></td><td style={tdF}></td></>}
                   </tr>
                 ))}
-                {!eleves.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={fichePrimaire ? 3 + Math.max(matieres.length, 1) : 7}>Aucun élève dans cette classe.</td></tr>}
+                {!eleves.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={ficheComplete ? 3 + Math.max(matieres.length, 1) : 7}>Aucun élève dans cette classe.</td></tr>}
               </tbody>
             </table>
+            <div className="insecable" style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 11.5, fontWeight: 700 }}><span>Effectif : {eleves.length} élève(s)</span><span>Nom et signature de l'enseignant(e) : ……………………………………</span></div>
           </Card>
         </div>
       );
@@ -2055,10 +2706,20 @@ export default function App() {
               `notes-${classes.find(c => c.id === saisieClasse)?.nom}.csv`,
               ["Nom", "Matricule", ...matieres.flatMap(m => periodesClasse.map(p => `${m.nom} — ${p}`))],
               eleves.map(s => [`${s.prenoms} ${s.nom}`, s.matricule, ...matieres.flatMap(m => periodesClasse.map(p => noteA(s.id, m.id, p) ?? ""))])
-            )}><Download size={13} /> Exporter vers Excel</Btn>
-            <Btn kind="ghost" onClick={() => setFicheNotesView(true)}><Printer size={13} /> Imprimer fiche de notes vierge</Btn>
+            )}><Download size={13} /> Exporter tout le tableau</Btn>
+            <Btn onClick={() => { setFicheNotesView(true); setDernierImport(null); }}><Printer size={13} /> Fiche de notes (imprimer ou Excel)</Btn>
+            {boutonImport}
           </div>
         </div>
+
+        {panneauImport}
+        {dernierImport && (
+          <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", background: C.sageSoft, color: C.ink, borderRadius: 10, padding: "10px 14px", marginBottom: 14, fontSize: 13, fontWeight: 600 }}>
+            <span>✔ {dernierImport.nb} note(s) enregistrée(s) : {dernierImport.ou}</span>
+            <Btn kind="ghost" onClick={annulerImport}>↩ Annuler cet import</Btn>
+            <button onClick={() => setDernierImport(null)} title="Fermer" style={{ background: "none", border: "none", cursor: "pointer", marginLeft: "auto" }}><X size={14} /></button>
+          </div>
+        )}
 
         {matieres.length > 0 && periodesClasse.length > 0 && eleves.length > 0 && (
           <Pliable key="pl-Dictée vocale des notes" titre="Dictée vocale des notes (élève par élève ou matière par matière)" className="no-print" style={{ background: C.paperCard }}>
@@ -2067,7 +2728,7 @@ export default function App() {
         )}
 
         {!matieres.length ? (
-          <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune matière configurée pour cette classe. Rendez-vous dans le menu <b>Classes</b> (bouton "Configurer notes") pour ajouter les matières et coefficients de cette classe.</div></Card>
+          <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune matière configurée pour cette classe. Rendez-vous dans le menu <b>Classes</b>, bloc « Configuration pédagogique et financière par niveau », pour ajouter les matières et coefficients.</div></Card>
         ) : !periodesClasse.length ? (
           <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune période (trimestre/semestre) configurée pour cette classe. Rendez-vous dans le menu <b>Classes</b> pour en ajouter.</div></Card>
         ) : (
@@ -2091,7 +2752,7 @@ export default function App() {
               <tbody>
                 {eleves.map((s, i) => (
                   <tr key={s.id} style={{ background: i % 2 ? C.paper : "#fff" }}>
-                    <td style={{ padding: "7px 10px", fontWeight: 600, whiteSpace: "nowrap", border: `1px solid ${C.line}` }}>{s.prenoms} {s.nom}<div className="f-mono" style={{ fontWeight: 400, fontSize: 10.5, color: C.textSoft }}>Matricule : {s.matricule}</div></td>
+                    <td style={{ padding: "7px 10px", fontWeight: 600, whiteSpace: "nowrap", border: `1px solid ${C.line}`, position: "sticky", left: 0, background: i % 2 ? C.paper : "#fff" }}>{s.prenoms} {s.nom}<div className="f-mono" style={{ fontWeight: 400, fontSize: 10.5, color: C.textSoft }}>Matricule : {s.matricule}</div></td>
                     {matieres.map(m => periodesClasse.map(p => (
                       <td key={m.id + p} style={{ padding: "4px 5px", textAlign: "center", border: `1px solid ${C.line}` }}>
                         <input type="number" min="0" max={configNiveau(niveauSaisie).bareme} step="0.5" value={noteA(s.id, m.id, p) ?? ""} placeholder="—"
@@ -2117,7 +2778,7 @@ export default function App() {
 
     return (
       <div>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
+        <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
           <div>
             <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600 }}>Matériels didactiques</div>
             <div style={{ color: C.textSoft, fontSize: 13 }}>Enregistrez le matériel de l'école et répartissez-le entre les classes.</div>
@@ -2157,7 +2818,7 @@ export default function App() {
         </div>
 
         <Card className="print-area" style={{ padding: 0, overflowX: "auto" }}>
-          <div className="f-display" style={{ padding: 12, fontWeight: 700 }}>{config.etablissement} — Rapport des matériels didactiques</div>
+          <div style={{ padding: 12 }}><EnTeteDoc config={config} titre="Matériels didactiques" sousTitre={materielFiltreClasse ? classes.find(c => c.id === materielFiltreClasse)?.nom : "Toutes les classes et magasin"} /></div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><Th>Matériel</Th><Th>Quantité</Th><Th>Classe / Emplacement</Th><Th>État</Th><Th>Entrée</Th><Th className="no-print">Actions</Th></tr></thead>
             <tbody>
@@ -2167,7 +2828,7 @@ export default function App() {
                   <Td className="f-mono">{m.quantite}</Td>
                   <Td>{classes.find(c => c.id === m.classeId)?.nom || "Magasin"}</Td>
                   <Td>{m.etat}</Td>
-                  <Td>{m.dateEntree}</Td>
+                  <Td>{dateFr(m.dateEntree)}</Td>
                   <Td className="no-print"><div style={{ display: "flex", gap: 4 }}>
                     <button onClick={() => setMaterielForm(m)} style={{ background: "none", border: "none", cursor: "pointer" }}><Pencil size={14} color={C.textSoft} /></button>
                     <button onClick={() => deleteMateriel(m.id)} style={{ background: "none", border: "none", cursor: "pointer" }}><Trash2 size={14} color={C.rose} /></button>
@@ -2202,20 +2863,24 @@ export default function App() {
 
     const noteDeSrc = (studentId, matiereId, trimestre) => {
       if (trimestre === "ANNUEL") {
-        const vals = periodesClasse.map(per => notesSource.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === per)?.note).filter(v => v != null);
-        return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+        const vals = periodesClasse.map(per => valeurNote(notesSource, studentId, matiereId, per)).filter(v => v != null);
+        return vals.length ? moyenneMatiere(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
       }
-      return notesSource.find(n => n.studentId === studentId && n.matiereId === matiereId && n.trimestre === trimestre)?.note ?? null;
+      return valeurNote(notesSource, studentId, matiereId, trimestre);
     };
     const moyenneDe = (studentId) => {
       let sc = 0, sp = 0;
       matieres.forEach(m => { const n = noteDeSrc(studentId, m.id, periodeChoisie); if (n != null) { sc += Number(m.coef); sp += n * Number(m.coef); } });
-      return sc ? sp / sc : null;
+      return sc ? moyenneJuste(sp / sc) : null;
     };
 
-    const eleves = students.filter(s => s.classeId === resultatClasse);
-    const resultats = eleves.map(s => ({ student: s, moyenne: moyenneDe(s.id) }))
-      .sort((a, b) => { if (a.moyenne == null) return 1; if (b.moyenne == null) return -1; return b.moyenne - a.moyenne; });
+    // Année archivée : on reprend la classe que chaque élève avait CETTE année-là.
+    const classesAlors = estAncienneAnnee ? archives[anneeChoisie]?.studentClasses : null;
+    // Seulement les élèves passés à la comptabilité cette année-là (versement, boursier ou case discrète), comme dans toutes les listes de notes.
+    const passes = (s) => estAncienneAnnee ? (indexPaiements(archives[anneeChoisie]?.paiements || []).has(s.id) || estBoursier(s) || !!s.excluStats) : eligiblePourListes(s);
+    const eleves = students.filter(s => (classesAlors ? classesAlors[s.id] : s.classeId) === resultatClasse && passes(s));
+    const resultats = eleves.map(s => ({ student: s, moyenne: moyenneDe(s.id) })).sort(parMoyenne);
+    const lignesResultats = resultatTri === "prenoms" ? [...resultats].sort((a, b) => parPrenoms(a.student, b.student)) : resultats;
 
     const garcons = eleves.filter(s => s.sexe === "M");
     const filles = eleves.filter(s => s.sexe === "F");
@@ -2294,7 +2959,7 @@ export default function App() {
           </div>
           {!admisAttestation.length && <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucun élève admis (moyenne annuelle manquante) pour cette classe.</div></Card>}
           {admisAttestation.map((r, i) => (
-            <div key={r.student.id} className="print-area" style={{ pageBreakAfter: i < admisAttestation.length - 1 ? "always" : "auto", marginBottom: 16 }}>
+            <div key={r.student.id} className="print-page" style={{ pageBreakAfter: i < admisAttestation.length - 1 ? "always" : "auto", marginBottom: 16 }}>
               {renderAttestationEleve(r)}
             </div>
           ))}
@@ -2335,7 +3000,7 @@ export default function App() {
     if (satisfecitView) {
       return (
         <div>
-          <style>{`@media print { @page { size: landscape; } }`}</style>
+          <style>{`@media print { @page { size: A4 landscape; } }`}</style>
           <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
             <Btn kind="ghost" onClick={() => setSatisfecitView(false)}><X size={13} /> Fermer l'aperçu</Btn>
             <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer les satisfécits</Btn>
@@ -2346,7 +3011,7 @@ export default function App() {
               <div className="no-print" style={{ marginBottom: 6 }}>
                 <Btn kind="brass" onClick={() => envoyerWhatsApp(r.student.telephone, `Satisfécit — ${config.etablissement}\nToutes nos félicitations à ${r.student.prenoms} ${r.student.nom}, classé(e) ${r.rang}${r.rang === 1 ? "er" : "e"} avec une moyenne de ${r.moyenne.toFixed(2)} / ${bareme} pour l'année scolaire ${anneeChoisie}.`)}>Envoyer par WhatsApp — {r.student.prenoms} {r.student.nom}</Btn>
               </div>
-              <div className="print-area" style={{ pageBreakAfter: i < top3.length - 1 ? "always" : "auto", marginBottom: 16 }}>
+              <div className="print-page" style={{ pageBreakAfter: i < top3.length - 1 ? "always" : "auto", marginBottom: 16 }}>
                 {renderSatisfecitEleve(r)}
               </div>
             </div>
@@ -2357,8 +3022,8 @@ export default function App() {
 
     return (
       <div>
-        <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Résultats</div>
-        <div style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Classement imprimable de la classe, par trimestre, semestre ou en annuel.</div>
+        <div className="f-display no-print" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Résultats</div>
+        <div className="no-print" style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Classement imprimable de la classe, par trimestre, semestre ou en annuel. Seuls les élèves passés à la comptabilité y figurent.</div>
 
         <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
           <Select value={resultatClasse} onChange={e => { setResultatClasse(e.target.value); setResultatPeriode(""); }}>{classes.map(c => <option key={c.id} value={c.id}>{c.nom}</option>)}</Select>
@@ -2367,6 +3032,7 @@ export default function App() {
             {periodesClasse.map(p => <option key={p} value={p}>{p}</option>)}
             <option value="ANNUEL">Annuel (moyenne des périodes)</option>
           </Select>
+          <Select value={resultatTri} onChange={e => setResultatTri(e.target.value)}><option value="rang">Trier par rang</option><option value="prenoms">Trier par prénoms (A → Z)</option></Select>
           <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
           {periodeChoisie === "ANNUEL" && !estGrandeSection && (
             <Btn kind="brass" onClick={() => setSatisfecitView(true)}><Award size={13} /> Générer les satisfécits (Top 3)</Btn>
@@ -2377,7 +3043,7 @@ export default function App() {
         </div>
 
         {anneeChoisie !== config.anneeScolaire && (
-          <div className="no-print" style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Année archivée : les notes affichées sont celles de {anneeChoisie}, mais la liste des élèves reflète leur classe actuelle.</div>
+          <div className="no-print" style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Année archivée : notes{classesAlors ? " et classes" : ""} de {anneeChoisie}{classesAlors ? "" : ", mais la liste des élèves reflète leur classe actuelle"}.</div>
         )}
 
         <Card className="print-area">
@@ -2411,7 +3077,7 @@ export default function App() {
               ))}
             </tr></thead>
             <tbody>
-              {resultats.map(r => {
+              {lignesResultats.map(r => {
                 const rang = r.moyenne != null ? resultats.filter(x => x.moyenne != null && x.moyenne > r.moyenne).length + 1 : null;
                 const exaequo = r.moyenne != null && resultats.filter(x => x.moyenne === r.moyenne).length > 1;
                 return (
@@ -2424,11 +3090,11 @@ export default function App() {
                   </tr>
                 );
               })}
-              {!resultats.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={5}>Aucun élève dans cette classe.</td></tr>}
+              {!resultats.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={5}>Aucun élève passé à la comptabilité dans cette classe.</td></tr>}
             </tbody>
           </table>
 
-          <div className="f-display" style={{ fontWeight: 700, fontSize: 13, margin: "20px 0 8px" }}>Statistiques de la classe</div>
+          <div className="insecable"><div className="f-display" style={{ fontWeight: 700, fontSize: 13, margin: "20px 0 8px" }}>Statistiques de la classe</div>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, border: `1px solid ${C.text}` }}>
             <thead><tr>
               {["", "Garçons", "Filles", "Total"].map(h => (
@@ -2449,7 +3115,7 @@ export default function App() {
                 <td className="f-mono" style={{ padding: "6px 8px", textAlign: "center", fontWeight: 700, border: `1px solid ${C.line}` }}>{tauxTotal}%</td>
               </tr>
             </tbody>
-          </table>
+          </table></div>
         </Card>
       </div>
     );
@@ -2461,11 +3127,11 @@ export default function App() {
     const matieres = matieresConfig[niveauStat] || [];
     const periodesClasse = configNiveau(niveauStat).periodes;
     const periodeChoisie = statSaisiePeriode || periodesClasse[0] || "";
-    const eleves = students.filter(s => s.classeId === statSaisieClasse && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+    const eleves = students.filter(s => s.classeId === statSaisieClasse && eligiblePourListes(s)).sort(parPrenoms);
 
     const analyse = eleves.map(s => {
       const problemes = matieres.map(m => {
-        const n = notes.find(x => x.studentId === s.id && x.matiereId === m.id && x.trimestre === periodeChoisie)?.note;
+        const n = valeurNote(notes, s.id, m.id, periodeChoisie);
         if (n == null) return { matiere: m.nom, etat: "manquante" };
         if (n === 0) return { matiere: m.nom, etat: "à 0" };
         return null;
@@ -2486,7 +3152,7 @@ export default function App() {
         </div>
 
         {!matieres.length ? (
-          <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune matière configurée pour ce niveau (menu Classes → Configurer notes).</div></Card>
+          <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune matière configurée pour ce niveau (menu Classes → Configuration pédagogique et financière par niveau).</div></Card>
         ) : !periodeChoisie ? (
           <Card><div style={{ fontSize: 12, color: C.textSoft }}>Aucune période configurée pour ce niveau.</div></Card>
         ) : (
@@ -2530,10 +3196,10 @@ export default function App() {
     const noteOf = (matiereId) => noteDe(studentId, matiereId, bulTrimestre);
     let sommeCoef = 0, sommePondere = 0;
     matieres.forEach(m => { const n = noteOf(m.id); if (n != null) { sommeCoef += Number(m.coef); sommePondere += n * Number(m.coef); } });
-    const moyenne = sommeCoef ? (sommePondere / sommeCoef) : null;
+    const moyenne = sommeCoef ? moyenneJuste(sommePondere / sommeCoef) : null;
 
     return (
-      <Card>
+      <Card className="bulletin">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 4 }}>
           <div style={{ fontSize: 11.5, lineHeight: 1.7, fontWeight: 700 }}>
             <div>{config.etablissement}</div>
@@ -2560,7 +3226,7 @@ export default function App() {
             <span><b>CLASSE :</b> {classeEleve?.nom}</span>
           </div>
           <div style={{ marginTop: 4 }}><b>MATRICULE :</b> <span className="f-mono">{eleve.matricule}</span></div>
-          <div style={{ marginTop: 4 }}><b>DATE ET LIEU DE NAISSANCE :</b> {eleve.naissance}{eleve.lieuNaissance ? ` à ${eleve.lieuNaissance}` : ""}</div>
+          <div style={{ marginTop: 4 }}><b>DATE ET LIEU DE NAISSANCE :</b> {dateFr(eleve.naissance)}{eleve.lieuNaissance ? ` à ${eleve.lieuNaissance}` : ""}</div>
         </div>
 
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, border: `1px solid ${C.text}` }}>
@@ -2576,7 +3242,7 @@ export default function App() {
                 <tr key={m.id}>
                   <td style={{ padding: "6px 8px", fontWeight: 600, border: `1px solid ${C.line}` }}>{m.nom}</td>
                   {estAnnuel && periodesClasse.map(per => {
-                    const val = notes.find(x => x.studentId === studentId && x.matiereId === m.id && x.trimestre === per)?.note;
+                    const val = valeurNote(notes, studentId, m.id, per);
                     return <td key={per} className="f-mono" style={{ padding: "6px 8px", textAlign: "center", border: `1px solid ${C.line}`, color: C.textSoft }}>{val != null ? val : "—"}</td>;
                   })}
                   <td style={{ padding: "6px 8px", textAlign: "center", border: `1px solid ${C.line}` }}>
@@ -2588,7 +3254,7 @@ export default function App() {
                   </td>
                   <td className="f-mono" style={{ padding: "6px 8px", textAlign: "center", border: `1px solid ${C.line}` }}>{m.coef}</td>
                   <td className="f-mono" style={{ padding: "6px 8px", textAlign: "center", border: `1px solid ${C.line}` }}>{n != null ? (n * m.coef).toFixed(1).replace(/\.0$/, "") : "—"}</td>
-                  <td style={{ padding: "6px 8px", textAlign: "center", border: `1px solid ${C.line}` }}>{rangMatiere(m.id, bulTrimestre, studentId)}</td>
+                  <td style={{ padding: "6px 8px", textAlign: "center", whiteSpace: "nowrap", border: `1px solid ${C.line}` }}>{rangMatiere(m.id, bulTrimestre, studentId)}</td>
                   <td style={{ padding: "6px 8px", border: `1px solid ${C.line}` }}>{mention(n, bareme)}</td>
                 </tr>
               );
@@ -2638,15 +3304,15 @@ export default function App() {
   };
 
   const renderImpressionTousBulletins = () => {
-    const eleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+    const eleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort(parPrenoms);
     return (
       <div>
         <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
           <Btn kind="ghost" onClick={() => setPrintAllView(false)}><X size={13} /> Fermer l'aperçu</Btn>
           <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer les {eleves.length} bulletins</Btn>
         </div>
-        {eleves.map(s => (
-          <div key={s.id} style={{ pageBreakAfter: "always" }}>{renderBulletinEleve(s.id)}</div>
+        {eleves.map((s, i) => (
+          <div key={s.id} className="print-page" style={{ pageBreakAfter: i < eleves.length - 1 ? "always" : "auto" }}>{renderBulletinEleve(s.id)}</div>
         ))}
       </div>
     );
@@ -2657,7 +3323,7 @@ export default function App() {
     const classeListe = classes.find(c => c.id === bulClasse) || classes[0];
     const niveauListe = niveauDe(classeListe.id);
     const matieresListe = matieresConfig[niveauListe] || [];
-    const elevesListe = students.filter(s => s.classeId === classeListe.id && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+    const elevesListe = students.filter(s => s.classeId === classeListe.id && eligiblePourListes(s)).sort(parPrenoms);
     return (
       <div>
         <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
@@ -2671,6 +3337,7 @@ export default function App() {
           )}><Download size={13} /> Exporter vers Excel</Btn>
         </div>
 
+        <style>{`@media print { @page { size: A4 landscape; } }`}</style>
         <Card className="print-area">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 4 }}>
             <div style={{ fontSize: 11.5, lineHeight: 1.7, fontWeight: 700 }}>
@@ -2700,13 +3367,13 @@ export default function App() {
               <th style={{ background: C.ink, color: "#fff", padding: "7px 8px", fontSize: 10.5, textTransform: "uppercase", border: `1px solid ${C.ink}`, textAlign: "left" }}>Prénoms et Nom</th>
               <th style={{ background: C.ink, color: "#fff", padding: "7px 8px", fontSize: 10.5, textTransform: "uppercase", border: `1px solid ${C.ink}`, width: 55 }}>Sexe</th>
               <th style={{ background: C.ink, color: "#fff", padding: "7px 8px", fontSize: 10.5, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>Matricule</th>
-              {matieresListe.map(m => <th key={m.id} style={{ background: C.ink, color: "#fff", padding: "7px 6px", fontSize: 10, textTransform: "uppercase", border: `1px solid ${C.ink}` }}>{m.nom}</th>)}
+              {matieresListe.map(m => <th key={m.id} style={{ background: C.ink, color: "#fff", padding: "7px 3px", fontSize: matieresListe.length > 10 ? 8 : 10, overflowWrap: "anywhere", textTransform: matieresListe.length > 10 ? "none" : "uppercase", border: `1px solid ${C.ink}` }}>{m.nom}</th>)}
             </tr></thead>
             <tbody>
               {elevesListe.map((s, i) => (
                 <tr key={s.id}>
                   <td style={{ padding: "6px 8px", fontSize: 12, border: `1px solid ${C.line}`, textAlign: "center" }}>{i + 1}</td>
-                  <td style={{ padding: "6px 8px", fontSize: 12, border: `1px solid ${C.line}`, fontWeight: 600 }}>{s.prenoms} {s.nom}</td>
+                  <td style={{ padding: "6px 8px", fontSize: 12, border: `1px solid ${C.line}`, fontWeight: 600, whiteSpace: "nowrap" }}>{s.prenoms} {s.nom}</td>
                   <td style={{ padding: "6px 8px", fontSize: 12, border: `1px solid ${C.line}`, textAlign: "center" }}>{s.sexe}</td>
                   <td className="f-mono" style={{ padding: "6px 8px", fontSize: 12, border: `1px solid ${C.line}`, textAlign: "center" }}>{s.matricule}</td>
                   {matieresListe.map(m => {
@@ -2733,15 +3400,15 @@ export default function App() {
     const matieres = matieresConfig[niveauBul] || [];
     const classeBul = classes.find(c => c.id === bulClasse);
     const periodesClasse = configNiveau(niveauBul).periodes;
-    const classeEleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+    const classeEleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort(parPrenoms);
     const classement = classementClasse(bulClasse, bulTrimestre);
 
     return (
       <div>
-        <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Bulletin — configuration du responsable</div>
-        <div style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Bulletin par trimestre, calculé automatiquement à partir des matières et coefficients configurés pour chaque classe (menu Classes).</div>
+        <div className="f-display no-print" style={{ fontSize: 22, color: C.text, fontWeight: 600, marginBottom: 4 }}>Bulletin — configuration du responsable</div>
+        <div className="no-print" style={{ color: C.textSoft, fontSize: 13, marginBottom: 16 }}>Bulletin par trimestre, calculé automatiquement à partir des matières et coefficients configurés pour chaque classe (menu Classes).</div>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+        <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
           <Select value={bulClasse} onChange={e => { setBulClasse(e.target.value); setBulEleve(""); setBulTrimestre(configNiveau(niveauDe(e.target.value)).periodes[0] || "ANNUEL"); }}>{classes.map(c => <option key={c.id} value={c.id}>{c.nom}</option>)}</Select>
           <Select value={bulTrimestre} onChange={e => setBulTrimestre(e.target.value)}>
             {periodesClasse.map(t => <option key={t} value={t}>{t}</option>)}
@@ -2787,7 +3454,7 @@ export default function App() {
               <Input value={config.responsable || ""} onChange={e => setConfig({ ...config, responsable: e.target.value })} style={{ width: "100%", boxSizing: "border-box" }} />
             </div>
           </div>
-          <div style={{ fontSize: 10.5, color: C.textSoft, marginTop: 10 }}>Le barème, les matières/coefficients et les trimestres/semestres de chaque classe se configurent désormais dans le menu <b>Classes</b> (bouton "Configurer notes").</div>
+          <div style={{ fontSize: 10.5, color: C.textSoft, marginTop: 10 }}>Le barème, les matières/coefficients et les trimestres/semestres de chaque classe se configurent dans le menu <b>Classes</b>, bloc « Configuration pédagogique et financière par niveau ».</div>
         </Pliable>
 
         <Pliable key="pl-classement" className="no-print" titre={`Classement — ${classes.find(c => c.id === bulClasse)?.nom || ""} (${bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})`}>
@@ -2821,16 +3488,40 @@ export default function App() {
 
   /* ----- Comptabilité (inclut désormais Statistiques + Finance) ----- */
   const renderComptabilite = () => {
+    const aucunMdp = !config.comptaPassword && !config.comptaSecret;
+    const deverrouiller = async () => {
+      if (!comptaPwd) return;
+      if (Date.now() < comptaBloque) { setComptaErr("Trop d'essais. Attendez une minute."); return; }
+      const mdp = comptaPwd; setComptaPwd("");
+      if (!(await mdpComptaJuste(mdp))) {
+        comptaEssais.current++;
+        if (comptaEssais.current >= 5) { comptaEssais.current = 0; setComptaBloque(Date.now() + 60000); setComptaErr("5 essais ratés : attendez une minute."); noter("Comptabilité : 5 mots de passe incorrects"); }
+        else setComptaErr("Mot de passe incorrect.");
+        return;
+      }
+      comptaEssais.current = 0; setComptaErr("");
+      if (mdp === MDP_CONNU) { setComptaAChanger(true); return; }
+      if (config.comptaPassword && chiffrementPossible()) await changerMdpCompta(mdp); // remplace le mot de passe lisible par son empreinte
+      setComptaAuthed(true);
+    };
+    if (!comptaAuthed && (comptaAChanger || aucunMdp)) return (
+      <Card style={{ width: 340, margin: "40px auto", textAlign: "center" }}>
+        <Lock size={22} color={C.brass} style={{ marginBottom: 8 }} />
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>Choisissez un nouveau mot de passe</div>
+        <div style={{ fontSize: 12, color: C.textSoft, marginBottom: 12, lineHeight: 1.5 }}>{aucunMdp ? "La comptabilité n'a pas encore de mot de passe." : "L'ancien mot de passe était celui d'origine : d'autres personnes peuvent le connaître. Notez bien le nouveau, il n'est écrit nulle part."}</div>
+        <FormMotDePasse bouton="Enregistrer et ouvrir" onValider={async (n) => { await changerMdpCompta(n); noter("Mot de passe de la comptabilité changé"); setComptaAChanger(false); setComptaAuthed(true); return true; }} />
+      </Card>
+    );
     if (!comptaAuthed) return (
       <Card style={{ width: 320, margin: "40px auto", textAlign: "center" }}>
         <Lock size={22} color={C.brass} style={{ marginBottom: 8 }} />
         <div style={{ fontWeight: 700, marginBottom: 4 }}>Accès Comptabilité</div>
         <div style={{ fontSize: 11, color: C.textSoft, marginBottom: 10 }}>Statistiques, paiements et finances sont réservés au comptable.</div>
-        <Input type="password" placeholder="Mot de passe comptabilité" value={comptaPwd} onChange={e => { setComptaPwd(e.target.value); setComptaErr(false); }}
-          onKeyDown={e => e.key === "Enter" && (comptaPwd === config.comptaPassword ? setComptaAuthed(true) : setComptaErr(true))}
+        <Input type="password" placeholder="Mot de passe comptabilité" value={comptaPwd} onChange={e => { setComptaPwd(e.target.value); setComptaErr(""); }}
+          onKeyDown={e => e.key === "Enter" && deverrouiller()}
           style={{ width: "100%", marginBottom: 8, boxSizing: "border-box" }} />
-        {comptaErr && <div style={{ color: C.rose, fontSize: 12, marginBottom: 8 }}>Mot de passe incorrect.</div>}
-        <Btn style={{ width: "100%", justifyContent: "center" }} onClick={() => comptaPwd === config.comptaPassword ? setComptaAuthed(true) : setComptaErr(true)}>Déverrouiller</Btn>
+        {comptaErr && <div style={{ color: C.rose, fontSize: 12, marginBottom: 8 }}>{comptaErr}</div>}
+        <Btn style={{ width: "100%", justifyContent: "center" }} onClick={deverrouiller}>Déverrouiller</Btn>
       </Card>
     );
 
@@ -2842,7 +3533,7 @@ export default function App() {
       <div>
         <div className="no-print" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
           <div className="f-display" style={{ fontSize: 22, color: C.text, fontWeight: 600 }}>Comptabilité</div>
-          <Btn kind="ghost" onClick={() => setComptaAuthed(false)}><Lock size={13} /> Verrouiller</Btn>
+          <Btn kind="ghost" onClick={() => { setComptaAuthed(false); setComptaPwd(""); }}><Lock size={13} /> Verrouiller</Btn>
         </div>
         <div className="no-print" style={{ marginBottom: 14 }}>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -2887,6 +3578,7 @@ export default function App() {
         {compTab === "suivi" && (() => {
           let liste = students.filter(s => s.classeId === suiviClasse);
           liste = [...liste].sort((a, b) => {
+            if (suiviSort.champ === "prenoms") return parPrenoms(a, b) * suiviSort.dir;
             const va = suiviSort.champ === "reste" ? studentReste(a) : suiviSort.champ === "paye" ? studentPaid(a.id) : a[suiviSort.champ];
             const vb = suiviSort.champ === "reste" ? studentReste(b) : suiviSort.champ === "paye" ? studentPaid(b.id) : b[suiviSort.champ];
             return (typeof va === "number" ? va - vb : String(va).localeCompare(String(vb))) * suiviSort.dir;
@@ -2898,8 +3590,9 @@ export default function App() {
                 <Select value={suiviClasse} onChange={e => setSuiviClasse(e.target.value)}>{classes.map(c => <option key={c.id} value={c.id}>{c.nom}</option>)}</Select>
                 <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer la liste</Btn>
               </div>
+              <style>{`@media print { @page { size: A4 landscape; } }`}</style>
               <Card className="print-area" style={{ padding: 0, overflowX: "auto" }}>
-                <div className="f-display" style={{ padding: 12, fontWeight: 700 }}>{config.etablissement} — {classes.find(c => c.id === suiviClasse)?.nom}</div>
+                <div style={{ padding: 12 }}><EnTeteDoc config={config} titre="Suivi des paiements" sousTitre={`Classe : ${classes.find(c => c.id === suiviClasse)?.nom || ""} — au ${new Date().toLocaleDateString("fr-FR")}`} /></div>
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead><tr>
                     <Th>N°</Th>
@@ -2917,10 +3610,10 @@ export default function App() {
                         <tr key={s.id}>
                           <Td className="f-mono">{i + 1}</Td>
                           <Td style={{ fontWeight: 600 }}>{s.prenoms} {s.nom}{(s.montantPersonnalise !== undefined && s.montantPersonnalise !== null && s.montantPersonnalise !== "") && <div><Pill_ text="Boursier" color={C.rose} bg={C.roseSoft} /></div>}</Td>
-                          <Td className="f-mono">{s.matricule}</Td>
+                          <Td className="f-mono" style={{ whiteSpace: "nowrap" }}>{s.matricule}</Td>
                           <Td>{s.sexe}</Td><Td>{s.parent}</Td><Td>{s.telephone}</Td>
-                          <Td className="f-mono">{fmt(paye)}</Td>
-                          <Td className="f-mono">{fmt(reste > 0 ? reste : 0)}</Td>
+                          <Td className="f-mono" style={{ whiteSpace: "nowrap" }}>{fmt(paye)}</Td>
+                          <Td className="f-mono" style={{ whiteSpace: "nowrap" }}>{fmt(reste > 0 ? reste : 0)}</Td>
                           <Td><Pill_ text={fini ? "Fini" : "En cours"} color={fini ? C.sage : C.rose} bg={fini ? C.sageSoft : C.roseSoft} /></Td>
                         </tr>
                       );
@@ -2934,7 +3627,7 @@ export default function App() {
         })()}
 
         {compTab === "redevables" && (() => {
-          const liste = students.filter(s => s.classeId === redevablesClasse && eligiblePourListes(s) && studentReste(s) > 0).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+          const liste = students.filter(s => s.classeId === redevablesClasse && eligiblePourListes(s) && studentReste(s) > 0).sort(parPrenoms);
           return (
             <div>
               <div className="no-print" style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
@@ -2942,7 +3635,7 @@ export default function App() {
                 <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer la liste</Btn>
               </div>
               <Card className="print-area" style={{ padding: 0, overflowX: "auto" }}>
-                <div className="f-display" style={{ padding: 12, fontWeight: 700 }}>{config.etablissement} — Liste des redevables — {classes.find(c => c.id === redevablesClasse)?.nom}</div>
+                <div style={{ padding: 12 }}><EnTeteDoc config={config} titre="Liste des redevables" sousTitre={`Classe : ${classes.find(c => c.id === redevablesClasse)?.nom || ""} — au ${new Date().toLocaleDateString("fr-FR")}`} /></div>
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                   <thead><tr>
                     <Th>N°</Th><Th>Prénoms et Nom</Th><Th>Matricule</Th><Th>Sexe</Th><Th>Parent</Th><Th>Contact</Th><Th>Montant restant</Th>
@@ -2954,9 +3647,10 @@ export default function App() {
                         <Td style={{ fontWeight: 600 }}>{s.prenoms} {s.nom}</Td>
                         <Td className="f-mono">{s.matricule}</Td>
                         <Td>{s.sexe}</Td><Td>{s.parent}</Td><Td>{s.telephone}</Td>
-                        <Td className="f-mono" style={{ color: C.rose, fontWeight: 700 }}>{fmt(studentReste(s))}</Td>
+                        <Td className="f-mono" style={{ color: C.rose, fontWeight: 700, whiteSpace: "nowrap" }}>{fmt(studentReste(s))}</Td>
                       </tr>
                     ))}
+                    {liste.length > 0 && <tr style={{ background: C.paper }}><Td colSpan={6} style={{ fontWeight: 700 }}>Total à recouvrer — {liste.length} élève(s)</Td><Td className="f-mono" style={{ fontWeight: 700, color: C.rose, whiteSpace: "nowrap" }}>{fmt(liste.reduce((t, x) => t + studentReste(x), 0))}</Td></tr>}
                     {!liste.length && <tr><Td style={{ textAlign: "center", color: C.textSoft }} colSpan={7}>Aucun redevable dans cette classe — tous les paiements sont à jour.</Td></tr>}
                   </tbody>
                 </table>
@@ -2966,7 +3660,7 @@ export default function App() {
         })()}
 
         {compTab === "registre" && (() => {
-          const liste = [...students].sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+          const liste = [...students].sort(parPrenoms);
           return (
             <Card>
               <div className="no-print" style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
@@ -3007,7 +3701,7 @@ export default function App() {
         })()}
 
         {compTab === "rappel" && (() => {
-          const liste = students.filter(s => s.classeId === rappelClasse && eligiblePourListes(s) && studentReste(s) > 0).sort((a, b) => a.prenoms.localeCompare(b.prenoms));
+          const liste = students.filter(s => s.classeId === rappelClasse && eligiblePourListes(s) && studentReste(s) > 0).sort(parPrenoms);
           // 6 lettres par page (2 colonnes x 3 lignes) avec une écriture lisible (≈ 10 pt à l'impression).
           const PAR_PAGE = 6;
           const pages = [];
@@ -3070,7 +3764,7 @@ export default function App() {
               <Input placeholder="Rechercher par nom ou matricule…" value={paieRecherche} onChange={e => setPaieRecherche(e.target.value)} disabled={!paieClasseFiltre} style={{ gridColumn: "span 2" }} />
               <Select value={paieForm.studentId} onChange={e => setPaieForm({ ...paieForm, studentId: e.target.value })} disabled={!paieClasseFiltre}>
                 <option value="">{paieClasseFiltre ? "Élève…" : "Choisissez d'abord une classe"}</option>
-                {students.filter(s => s.classeId === paieClasseFiltre && (!paieRecherche || `${s.prenoms} ${s.nom} ${s.matricule}`.toLowerCase().includes(paieRecherche.toLowerCase()))).sort((a, b) => a.prenoms.localeCompare(b.prenoms)).map(s => <option key={s.id} value={s.id}>{nomMat(s)}</option>)}
+                {students.filter(s => s.classeId === paieClasseFiltre && (!paieRecherche || `${s.prenoms} ${s.nom} ${s.matricule}`.toLowerCase().includes(paieRecherche.toLowerCase()))).sort(parPrenoms).map(s => <option key={s.id} value={s.id}>{nomMat(s)}</option>)}
               </Select>
               <Select value={paieForm.trancheId} onChange={e => setPaieForm({ ...paieForm, trancheId: e.target.value })} disabled={!paieClasseFiltre}><option value="">Tranche…</option>{tranchesEcole.map(t => <option key={t.id} value={t.id}>{t.nom}</option>)}</Select>
               <Input type="number" placeholder="Montant versé" max={paieForm.studentId ? studentReste(students.find(s => s.id === paieForm.studentId)) : undefined} value={paieForm.montant} onChange={e => {
@@ -3121,7 +3815,7 @@ export default function App() {
               const paye = studentPaid(recu.studentId);
               const attendu = studentAttendu(el);
               const reste = studentReste(el);
-              const numero = paiements.findIndex(p => p.id === recu.id) + 1;
+              const numero = figerNumeros(paiements).find(p => p.id === recu.id).numero;
               const dateHeure = `${new Date().toLocaleDateString("fr-FR")} ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
               const Section = ({ title }) => (
                 <div style={{ background: C.ink, color: "#fff", textAlign: "center", fontWeight: 700, fontSize: 11.5, padding: "6px 0", textTransform: "uppercase", marginTop: 16, border: `1px solid ${C.ink}` }}>{title}</div>
@@ -3133,7 +3827,7 @@ export default function App() {
                 </tr>
               );
               return (
-                <div className="print-area" style={{ marginTop: 16, border: `2px solid ${C.ink}`, borderRadius: 4, padding: 22, background: "#fff", boxSizing: "border-box" }}>
+                <div className="print-area"><div style={{ marginTop: 16, border: `2px solid ${C.ink}`, borderRadius: 4, padding: 22, background: "#fff", boxSizing: "border-box" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap", paddingBottom: 14, borderBottom: `2px solid ${C.ink}` }}>
                     <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
                       <div style={{ width: 56, height: 56, borderRadius: "50%", border: `2px solid ${C.brass}`, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
@@ -3149,7 +3843,7 @@ export default function App() {
                     <div style={{ textAlign: "right" }}>
                       <div className="f-display" style={{ fontWeight: 700, fontSize: 15, textTransform: "uppercase" }}>Reçu de paiement</div>
                       <div className="f-mono" style={{ fontSize: 22, fontWeight: 700, color: C.brass }}>N° {numero}</div>
-                      <div style={{ fontSize: 11, color: C.textSoft, marginTop: 4 }}>DATE : {dateHeure}</div>
+                      <div style={{ fontSize: 11, color: C.textSoft, marginTop: 4 }}>Imprimé le {dateHeure}</div>
                     </div>
                   </div>
 
@@ -3160,29 +3854,33 @@ export default function App() {
                     <Row label="Statut" value={el?.statut || "Nouveau"} />
                   </tbody></table>
 
-                  <Section title="Informations scolaire" />
+                  <Section title="Informations scolaires" />
                   <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}><tbody>
                     <Row label="Classe" value={classeEl?.nom} />
-                    <Row label="Libellé classe" value={classeEl?.nom} />
                     <Row label="Année scolaire" value={config.anneeScolaire} />
                   </tbody></table>
 
                   <Section title="Informations paiement" />
                   <table style={{ width: "100%", fontSize: 13, borderCollapse: "collapse" }}><tbody>
                     <Row label="Libellé paiement" value={tranchesEcole.find(t => t.id === recu.trancheId)?.nom} />
-                    <Row label="Montant à payer" value={fmt(attendu)} />
-                    <Row label="Montant payé" value={fmt(paye)} bold />
-                    <Row label="Date de paiement" value={recu.date} />
-                    <Row label="Reste à payer" value={reste > 0 ? fmt(reste) : "—"} bold />
+                    <Row label="Montant versé (ce reçu)" value={fmt(recu.montant)} bold />
+                    <Row label="Mode de paiement" value={recu.mode || "—"} />
+                    <Row label="Date de paiement" value={dateFr(recu.date)} />
+                    <Row label="Total de l'année" value={fmt(attendu)} />
+                    <Row label="Total déjà payé" value={fmt(paye)} />
+                    <Row label="Reste à payer" value={reste > 0 ? fmt(reste) : "Soldé"} bold />
                   </tbody></table>
 
-                  <div style={{ marginTop: 40, fontSize: 10.5, fontStyle: "italic", color: C.textSoft }}>Merci de conserver ce reçu.</div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginTop: 26, minHeight: 80 }}>
+                    <div style={{ fontSize: 10.5, fontStyle: "italic", color: C.textSoft }}>Merci de conserver ce reçu.</div>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, textAlign: "center", width: 200 }}>Signature et cachet<div style={{ borderBottom: `1px solid ${C.text}`, marginTop: 52 }} /></div>
+                  </div>
 
                   <div className="no-print" style={{ display: "flex", gap: 8, marginTop: 16 }}>
                     <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer le reçu</Btn>
-                    <Btn kind="brass" onClick={() => envoyerWhatsApp(el?.telephone, `Reçu de paiement — ${config.etablissement}\nÉlève : ${el?.prenoms} ${el?.nom}\nClasse : ${classeEl?.nom}\nLibellé : ${tranchesEcole.find(t => t.id === recu.trancheId)?.nom}\nMontant payé : ${fmt(paye)}\nDate : ${recu.date}${reste > 0 ? `\nReste à payer : ${fmt(reste)}` : ""}\nMerci de votre confiance.`)}>Envoyer par WhatsApp</Btn>
+                    <Btn kind="brass" onClick={() => envoyerWhatsApp(el?.telephone, `Reçu de paiement — ${config.etablissement}\nÉlève : ${el?.prenoms} ${el?.nom}\nClasse : ${classeEl?.nom}\nLibellé : ${tranchesEcole.find(t => t.id === recu.trancheId)?.nom}\nMontant versé : ${fmt(recu.montant)}\nTotal déjà payé : ${fmt(paye)}\nDate : ${dateFr(recu.date)}${reste > 0 ? `\nReste à payer : ${fmt(reste)}` : ""}\nMerci de votre confiance.`)}>Envoyer par WhatsApp</Btn>
                   </div>
-                </div>
+                </div></div>
               );
             })()}
           </Card>
@@ -3204,7 +3902,7 @@ export default function App() {
         {compTab === "elevesCompta" && (() => {
           // Élèves "passés à la comptabilité" = au moins un versement OU boursier. Calcul en direct : se met à jour à chaque
           // paiement, suppression, restauration, modification, déplacement de classe et changement d'année.
-          const comptes = students.filter(st => !st.excluStats && (paiements.some(p => p.studentId === st.id) || estBoursier(st)));
+          const comptes = students.filter(st => !st.excluStats && (indexPaiements(paiements).has(st.id) || estBoursier(st)));
           const parCycle = { prescolaire: 0, primaire: 0, college: 0, lycee: 0, autre: 0 };
           comptes.forEach(st => { parCycle[cycleDeNiveau(niveauDe(st.classeId))]++; });
           const nbAnciens = comptes.filter(st => st.statut === "Ancien").length;
@@ -3386,9 +4084,42 @@ export default function App() {
               <Input placeholder="Code ou symbole de la devise" onChange={e => setConfig({ ...config, devise: e.target.value })} style={{ width: "100%", boxSizing: "border-box" }} />
             )}
             <div style={{ marginTop: 12, fontSize: 12, color: C.textSoft }}>Aperçu : <b className="f-mono" style={{ color: C.text }}>{fmt(125000)}</b></div>
-            <div style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${C.line}`, fontSize: 11.5, color: C.textSoft }}>
-              Le mot de passe comptabilité n'est plus modifiable depuis cet écran. Pour le changer, ouvrez votre projet Supabase → Table Editor → table <b>app_state</b> → ligne <b>main</b> → modifiez le champ <b>comptaPassword</b> dans la colonne "data".
+          </Pliable>
+        )}
+
+        {compTab === "parametres" && (
+          <Pliable key="pl-Connexion" titre="Mot de passe de connexion à l'application" style={{ maxWidth: 360, marginTop: 14 }}>
+            <div style={{ fontSize: 11.5, color: C.textSoft, marginBottom: 10, lineHeight: 1.5 }}>C'est le mot de passe demandé à l'ouverture, avec l'adresse <b>{session?.user?.email}</b>. Le changer déconnecte aussi tous les autres appareils : seules les personnes à qui vous donnez le nouveau pourront entrer.</div>
+            <FormMotDePasse avecAncien onValider={changerMdpConnexion} />
+            <Btn kind="ghost" style={{ width: "100%", justifyContent: "center", marginTop: 10 }} onClick={async () => { if (!window.confirm("Déconnecter tous les autres appareils ? Celui-ci reste connecté.")) return; const ok = await deconnecterAutres(); if (ok) noter("Tous les autres appareils déconnectés"); window.alert(ok ? "C'est fait. Les autres appareils devront retaper le mot de passe (au plus tard dans une heure)." : "Pas de connexion internet. Réessayez."); }}><LogOut size={13} /> Déconnecter tous les autres appareils</Btn>
+          </Pliable>
+        )}
+
+        {compTab === "parametres" && (
+          <Pliable key="pl-Mdp" titre="Mot de passe de la comptabilité" style={{ maxWidth: 360, marginTop: 14 }}>
+            <div style={{ fontSize: 11.5, color: C.textSoft, marginBottom: 10, lineHeight: 1.5 }}>Il faut connaître le mot de passe actuel. Le nouveau n'est écrit nulle part : notez-le dans un endroit sûr.</div>
+            <FormMotDePasse avecAncien onValider={async (n, a) => { if (!(await mdpComptaJuste(a))) return "Le mot de passe actuel est incorrect."; await changerMdpCompta(n); noter("Mot de passe de la comptabilité changé"); return true; }} />
+          </Pliable>
+        )}
+
+        {compTab === "parametres" && (
+          <Pliable key="pl-Journal" titre="Journal des actions importantes" style={{ marginTop: 14 }}>
+            <div style={{ fontSize: 11.5, color: C.textSoft, marginBottom: 10 }}>Paiements, suppressions, restaurations, imports, changements d'année : ce qui a été fait, et quand.</div>
+            <div style={{ maxHeight: 340, overflowY: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead><tr><Th>Date</Th><Th>Compte</Th><Th>Action</Th></tr></thead>
+                <tbody>
+                  {[...journal].sort((a, b) => String(b.le).localeCompare(String(a.le))).slice(0, 300).map(j => <tr key={j.id}><Td style={{ whiteSpace: "nowrap" }}>{new Date(j.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</Td><Td>{j.qui || "—"}</Td><Td style={{ fontWeight: 600 }}>{j.quoi}</Td></tr>)}
+                  {!journal.length && <tr><Td colSpan={3} style={{ textAlign: "center", color: C.textSoft }}>Aucune action enregistrée pour le moment.</Td></tr>}
+                </tbody>
+              </table>
             </div>
+          </Pliable>
+        )}
+
+        {compTab === "parametres" && (
+          <Pliable key="pl-Sauvegarde" titre="Sauvegarde et restauration complètes" style={{ maxWidth: 640, marginTop: 14 }}>
+            <BlocSauvegarde etat={etatRef.current} onTelecharger={() => telechargerSauvegarde()} onRestaurer={restaurerSauvegarde} onAlleger={allegerPhotos} />
           </Pliable>
         )}
 
@@ -3412,9 +4143,10 @@ export default function App() {
 
         {compTab === "rapport" && (
           <div className="print-area">
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
-              <Btn kind="ghost" className="no-print" onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
+            <div className="no-print" style={{ display: "flex", justifyContent: "flex-end", marginBottom: 10 }}>
+              <Btn kind="ghost" onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
             </div>
+            <EnTeteDoc config={config} titre="Rapport global" sousTitre={`Situation au ${new Date().toLocaleDateString("fr-FR")}`} />
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10, marginBottom: 14 }}>
               <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ color: C.sage, fontWeight: 700 }}>{fmt(totalEntrees)}</div><div style={{ fontSize: 11, color: C.textSoft }}>Total entrées</div></Card>
               <Card style={{ textAlign: "center" }}><div className="f-mono" style={{ color: C.rose, fontWeight: 700 }}>{fmt(totalDepenses)}</div><div style={{ fontSize: 11, color: C.textSoft }}>Dépenses</div></Card>
@@ -3425,10 +4157,10 @@ export default function App() {
               <div style={{ fontWeight: 700, marginBottom: 8 }}>Effectifs</div>
               <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead><tr><Th>Classe</Th><Th>Garçons</Th><Th>Filles</Th><Th>Total</Th></tr></thead>
-                <tbody>{classes.map(c => { const st = classStats(c.id); return <tr key={c.id}><Td>{c.nom}</Td><Td>{st.garcons}</Td><Td>{st.filles}</Td><Td className="f-mono">{st.total}</Td></tr>; })}</tbody>
+                <tbody>{classes.map(c => { const st = classStats(c.id); const e = { padding: "5px 10px" }; return <tr key={c.id}><Td style={e}>{c.nom}</Td><Td style={e}>{st.garcons}</Td><Td style={e}>{st.filles}</Td><Td className="f-mono" style={e}>{st.total}</Td></tr>; })}</tbody>
               </table>
             </Card>
-            <Card>
+            <Card className="insecable">
               <div style={{ fontWeight: 700, marginBottom: 4 }}>Taux de recouvrement global</div>
               <div className="f-mono" style={{ fontSize: 16 }}>{(() => { const attenduTotal = students.filter(st => !st.excluStats).reduce((s, st) => s + studentAttendu(st), 0); return attenduTotal ? Math.round(totalEntrees / attenduTotal * 100) : 0; })()}%</div>
               <div style={{ fontSize: 12, color: C.textSoft, marginTop: 4 }}>Élèves redevables (paiement en cours) : <b style={{ color: C.rose }}>{students.filter(s => eligiblePourListes(s) && studentReste(s) > 0).length}</b></div>
@@ -3453,13 +4185,13 @@ export default function App() {
               </div>
 
               <Card className="print-area">
-                <div className="f-display" style={{ fontWeight: 700, fontSize: 15, marginBottom: 12 }}>{config.etablissement} — Rapport de {moisLabel}</div>
+                <EnTeteDoc config={config} titre={`Rapport de ${moisLabel}`} />
 
                 <div style={{ fontWeight: 700, marginBottom: 6 }}>Dépenses du mois</div>
                 <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: 10 }}>
                   <thead><tr><Th>Date</Th><Th>Catégorie</Th><Th>Description</Th><Th>Montant</Th></tr></thead>
                   <tbody>
-                    {depensesMois.map(d => <tr key={d.id}><Td>{d.date}</Td><Td style={{ fontWeight: 600 }}>{d.categorie}</Td><Td>{d.description}</Td><Td className="f-mono">{fmt(d.montant)}</Td></tr>)}
+                    {depensesMois.map(d => <tr key={d.id}><Td>{dateFr(d.date)}</Td><Td style={{ fontWeight: 600 }}>{d.categorie}</Td><Td>{d.description}</Td><Td className="f-mono">{fmt(d.montant)}</Td></tr>)}
                     {!depensesMois.length && <tr><Td style={{ textAlign: "center", color: C.textSoft }} colSpan={4}>Aucune dépense ce mois-ci.</Td></tr>}
                     <tr style={{ background: C.paper, fontWeight: 700 }}><Td colSpan={3}>Total dépenses</Td><Td className="f-mono">{fmt(totalDepMois)}</Td></tr>
                   </tbody>
@@ -3490,7 +4222,7 @@ export default function App() {
   const pages = { accueil: renderAccueil, eleves: renderEleves, classes: renderClasses, listeClasse: renderListeClasse, materiels: renderMateriels, saisie: renderSaisie, statSaisies: renderStatSaisies, bulletin: renderBulletin, resultats: renderResultats, comptabilite: renderComptabilite, corbeille: renderCorbeille };
 
   return (
-    <div className="f-body" style={{ minHeight: "100vh", background: C.paper, display: "flex" }}>
+    <div className="f-body app-shell" style={{ minHeight: "100vh", background: C.paper, display: "flex" }}>
       {FONTS}
       {saveStatus !== "saved" && (
         <div className="no-print" style={{ position: "fixed", bottom: 14, right: 14, zIndex: 999, display: "flex", alignItems: "center", gap: 6, padding: "7px 12px", borderRadius: 20, fontSize: 11.5, fontWeight: 700, boxShadow: "0 2px 10px rgba(0,0,0,0.15)", background: saveStatus === "error" ? C.rose : C.brass, color: "#fff" }}>
@@ -3510,12 +4242,12 @@ export default function App() {
           </button>
         ))}
         <div style={{ marginTop: "auto", padding: 16 }}>
-          <button onClick={() => supabase.auth.signOut()} style={{ background: "none", border: "none", color: "#B9C4B9", display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+          <button onClick={seDeconnecter} style={{ background: "none", border: "none", color: "#B9C4B9", display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
             <LogOut size={16} />{sidebarOpen && <span style={{ fontSize: 12 }}>Déconnexion</span>}
           </button>
         </div>
       </div>
-      <div style={{ flex: 1, padding: 24, overflowY: "auto" }}>{pages[menu]()}</div>
+      <div className="app-contenu" style={{ flex: 1, minWidth: 0, padding: 24, overflowY: "auto" }}>{pages[menu]()}</div>
     </div>
   );
 }
