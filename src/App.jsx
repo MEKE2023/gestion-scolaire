@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import {
   Home, Users, Layers, BarChart3, Wallet, PiggyBank, FileText, Lock, LogOut,
   Search, Download, Printer, Plus, Pencil, Trash2, Camera, AlertTriangle,
@@ -497,6 +498,7 @@ function BlocSauvegarde({ etat, onTelecharger, onRestaurer, onAlleger }) {
 }
 
 /* ================= Mot de passe de la comptabilité : seule une empreinte est gardée dans la base, jamais le mot de passe ================= */
+const JAUNE_MANQUE = "#FFF3B8"; // fiche de contrôle : note pas encore saisie
 const MDP_CONNU = "compta2026"; // ancien mot de passe d'origine : il a été public, l'application oblige à le remplacer
 const chiffrementPossible = () => typeof crypto !== "undefined" && !!crypto.subtle;
 const empreinteMdp = async (mdp, sel, tours = 210000) => {
@@ -1228,6 +1230,41 @@ export default function App() {
     return () => clearTimeout(t);
   }, [classes, students, paiements, staff, paieHist, depenses, matieresConfig, configNiveaux, tranchesEcole, notes, materiels, archives, corbeille, budgets, conduites, config, journal, session, dataLoaded, retrySaveTick]);
 
+  /* Va chercher ce que les AUTRES postes ont enregistré, sans rien perdre d'ici (même fusion que pour l'enregistrement).
+     On demande d'abord seulement la date de la base : les données ne sont téléchargées que si elles ont changé. */
+  const [actu, setActu] = useState({ etat: "", le: null }); const derniereActu = useRef(0);
+  const actualiser = async () => {
+    if (!baseSync.current || conflit || actu.etat === "encours") return;
+    derniereActu.current = Date.now(); setActu(a => ({ ...a, etat: "encours" }));
+    const lire = async (champs) => { const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 90000); try { return await supabase.from("app_state").select(champs).eq("id", "main").abortSignal(ctrl.signal).maybeSingle(); } finally { clearTimeout(t); } };
+    const libre = async () => { for (let i = 0; i < 600 && saveEnCours.current; i++) await new Promise(ok => setTimeout(ok, 200)); return !saveEnCours.current; };
+    let ok = false;
+    try {
+      if (!(await libre())) throw new Error("occupé");
+      const v = await lire("updated_at"); if (v.error || !v.data) throw new Error("lecture");
+      if (Date.parse(v.data.updated_at) === Date.parse(versionServeur.current)) ok = true;
+      else {
+        const { data: ligne, error } = await lire("data, updated_at"); if (error || !ligne || !ligne.data) throw new Error("lecture");
+        if (!(await libre())) throw new Error("occupé");
+        // Rien d'asynchrone entre ici et la fin de l'application : aucune frappe ni aucun envoi ne peut s'intercaler.
+        const connue = Date.parse(versionServeur.current) || 0, mien = envois.current.some(x => Date.parse(x.h) === Date.parse(ligne.updated_at));
+        if (Date.parse(ligne.updated_at) <= connue) ok = true; // un enregistrement fait pendant le téléchargement a déjà réuni les deux
+        else if (mien) { envoyerRef.current(); ok = true; }     // notre propre envoi dont la réponse s'était perdue
+        else {
+          const local = etatRef.current; const f = fusionnerEtats(local, ligne.data, baseSync.current);
+          if (f.conflit) envoyerRef.current(); // même case changée des deux côtés : la procédure d'enregistrement prévient et protège
+          else {
+            const b = {}; CLES_DONNEES.forEach(k => { if (ligne.data[k] !== undefined) b[k] = canon(ligne.data[k]); });
+            flushSync(() => { f.adoptes.forEach(k => setters[k](f.fusion[k])); });
+            baseSync.current = b; versionServeur.current = ligne.updated_at; ok = true;
+          }
+        }
+      }
+    } catch (e) { ok = false; }
+    setActu(a => ok ? { etat: "ok", le: new Date() } : { ...a, etat: "echec" });
+  };
+  const actualiserRef = useRef(null); actualiserRef.current = actualiser;
+
   // Avertit avant de fermer l'onglet si des modifications ne sont pas encore enregistrées (réseau lent ou coupé), et relance dès le retour d'internet.
   const aDesModifsRef = useRef(null); aDesModifsRef.current = aDesModifs;
   useEffect(() => {
@@ -1292,6 +1329,9 @@ export default function App() {
   const [fichePeriode, setFichePeriode] = useState("");
   const [ficheParMatiere, setFicheParMatiere] = useState(false);  // 7ème à Terminale : fiche d'une seule matière (MCours, MCompo, MG)
   const [ficheAvecNotes, setFicheAvecNotes] = useState(false);
+  useEffect(() => {
+    if (dataLoaded && menu === "saisie" && ficheNotesView && ficheAvecNotes && Date.now() - derniereActu.current > 60000) actualiserRef.current();
+  }, [dataLoaded, menu, ficheNotesView, ficheAvecNotes, saisieClasse, fichePeriode]);
   const [importNotes, setImportNotes] = useState(null);           // fiches Excel lues, en attente de confirmation
   const [dernierImport, setDernierImport] = useState(null);       // permet d'annuler le dernier import
   const [statSaisieClasse, setStatSaisieClasse] = useState("cl1");
@@ -1401,7 +1441,7 @@ export default function App() {
     // Élément supprimé pendant une autre année scolaire : ses notes, paiements, dépenses… retournent dans CETTE année-là (archivée), pas dans l'année en cours.
     const an = item.anneeScolaire && item.anneeScolaire !== config.anneeScolaire ? item.anneeScolaire : null;
     const versArchive = !!(an && archives[an]);
-    const parAnnee = ["eleve", "staff", "paiement", "depense", "materiel", "budget", "orphelins"].includes(item.type);
+    const parAnnee = ["eleve", "staff", "paiement", "depense", "materiel", "budget", "orphelins", "matiere"].includes(item.type);
     if (an && parAnnee && !window.confirm(versArchive
       ? `Cet élément a été supprimé pendant l'année ${an}. Ses notes, paiements et montants seront remis dans l'année ${an} (visible en revenant sur cette année dans Classes → Année scolaire), pas dans ${config.anneeScolaire}.\n\nContinuer ?`
       : `Attention : cet élément a été supprimé pendant l'année ${an}, qui n'est plus archivée. Il sera remis dans l'année en cours (${config.anneeScolaire}). Continuer ?`)) return;
@@ -1432,6 +1472,23 @@ export default function App() {
       remettre({ paiements: pOk, notes: nOk, conduites: cOk, paieHist: hOk });
       const reste = pNon.length + nNon.length + cNon.length + hNon.length;
       if (reste) { setCorbeille(prev => prev.map(c => c.id === cbId ? { ...c, data: { paiements: pNon, notes: nNon, conduites: cNon, paieHist: hNon }, label: `Données sans élève ni personnel rattaché (${pNon.length} paiement(s), ${nNon.length} note(s), ${hNon.length} paie(s), ${cNon.length} conduite(s))` } : c)); window.alert(`${nb} donnée(s) remise(s) en place. ${reste} restent ici : leur élève n'est plus dans la liste.`); return; }
+    } else if (item.type === "matiere") {
+      const { niveau, matiere, rang = 999 } = item.data; const config0 = (versArchive ? archives[an].matieresConfig : matieresConfig) || {}; const liste = config0[niveau] || [];
+      const jumelle = liste.find(m => m.id !== matiere.id && sansAccent(m.nom) === sansAccent(matiere.nom));
+      if (versArchive && jumelle) { window.alert(`La matière « ${matiere.nom} » existe déjà en ${an}.`); return; }
+      if (jumelle) {
+        // Matière recréée entre-temps sous le même nom : on y remet les anciennes notes, sans toucher à celles déjà saisies.
+        if (!window.confirm(`La matière « ${matiere.nom} » a déjà été recréée pour ${niveau}.\n\nRemettre les anciennes notes dans cette matière ? Les notes déjà saisies depuis ne seront pas remplacées.`)) return;
+        const duNiveau = new Set(students.filter(x => niveauDe(x.classeId) === niveau).map(x => x.id));
+        setNotes(prev => {
+          const cle = (n) => `${n.studentId}|${n.trimestre}`; const prises = new Set(prev.filter(n => n.matiereId === jumelle.id && n.note != null).map(cle));
+          const aRemettre = prev.filter(n => n.matiereId === matiere.id && n.note != null && duNiveau.has(n.studentId) && !prises.has(cle(n))); const ids = new Set(aRemettre.map(n => n.id)), cles = new Set(aRemettre.map(cle));
+          return prev.filter(n => !(n.matiereId === jumelle.id && n.note == null && cles.has(cle(n)))).map(n => ids.has(n.id) ? { ...n, matiereId: jumelle.id } : n);
+        });
+      } else {
+        const remise = (c) => ({ ...c, [niveau]: (c[niveau] || []).some(m => m.id === matiere.id) ? c[niveau] : [...(c[niveau] || []).slice(0, rang), matiere, ...(c[niveau] || []).slice(rang)] }); // à sa place d'origine
+        if (versArchive) setArchives(prev => ({ ...prev, [an]: { ...prev[an], matieresConfig: remise(prev[an].matieresConfig || {}) } })); else setMatieresConfig(remise);
+      }
     } else if (item.type === "classe") {
       setClasses(prev => [...prev, item.data]);
     } else if (item.type === "staff") {
@@ -1777,7 +1834,9 @@ export default function App() {
   const deleteMatiere = (niveau, id) => {
     const idsEleves = new Set(students.filter(s => niveauDe(s.classeId) === niveau).map(s => s.id));
     const aDesNotes = notes.some(n => idsEleves.has(n.studentId) && n.matiereId === id);
-    if (aDesNotes && !window.confirm("Des notes existent déjà pour cette matière. Les supprimer ne les efface pas de la base, mais elles deviendront invisibles (bulletin, saisie de notes) tant que cette matière n'est pas recréée à l'identique. Continuer ?")) return;
+    const matiere = (matieresConfig[niveau] || []).find(m => m.id === id); if (!matiere) return;
+    if (!window.confirm(`Retirer la matière « ${matiere.nom} » du niveau ${niveau} ?\n\n${aDesNotes ? "Des notes existent déjà pour cette matière : elles ne sont pas effacées, mais ne compteront plus (saisie, bulletins, résultats). " : ""}Pour la retrouver${aDesNotes ? " avec ses notes" : ""}, restaurez-la depuis la Corbeille.`)) return;
+    envoyerCorbeille("matiere", { niveau, matiere, rang: matieresConfig[niveau].indexOf(matiere) }, `Matière : ${matiere.nom} (${niveau})`);
     setMatieresConfig(prev => ({ ...prev, [niveau]: (prev[niveau] || []).filter(m => m.id !== id) }));
   };
   const setNote = (studentId, matiereId, trimestre, value, bareme = 20) => {
@@ -2596,6 +2655,17 @@ export default function App() {
     const baremeSaisie = configNiveau(niveauSaisie).bareme;
     const periodeFiche = periodesClasse.includes(fichePeriode) ? fichePeriode : (periodesClasse[0] || "");
 
+    // Fiche de contrôle : la même fiche, avec les notes déjà saisies. Case jaune = note manquante, rouge = au-dessus du barème.
+    const controle = ficheComplete && ficheAvecNotes;
+    const manque = (eid, mid) => { const v = noteA(eid, mid, periodeFiche); return v == null || v === ""; };
+    const manquantes = controle && ficheNotesView ? matieres.map(m => eleves.filter(x => manque(x.id, m.id)).length) : [];
+    const totalManquantes = manquantes.reduce((a, b) => a + b, 0);
+    const totalCases = matieres.length * eleves.length;
+    // Notes gardées dans la base mais rattachées à une matière ou une période retirée de la configuration : on les signale au lieu de les cacher.
+    const idsFiche = new Set(eleves.map(x => x.id)), idsMat = new Set(matieres.map(m => m.id));
+    const horsConfig = controle && ficheNotesView ? notes.filter(n => n.note != null && idsFiche.has(n.studentId) && (!idsMat.has(n.matiereId) || !periodesClasse.includes(n.trimestre))).length : 0;
+    const heureActu = actu.le ? `${actu.le.toLocaleDateString("fr-FR")} à ${actu.le.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : "";
+
     const telechargerFicheExcel = () => {
       if (!matieres.length || !periodeFiche) { window.alert("Configurez d'abord les matières et les périodes de ce niveau (menu Classes)."); return; }
       if (!eleves.length) { window.alert("Aucun élève dans cette classe."); return; }
@@ -2641,30 +2711,40 @@ export default function App() {
 
     if (ficheNotesView) {
       const thF = { background: C.ink, color: "#fff", padding: "7px 4px", textAlign: "center", fontSize: 10.5, border: `1px solid ${C.ink}`, lineHeight: 1.2 };
-      const tdF = { padding: "8px 5px", border: "1px solid #8A958C" };
+      const tdF = { padding: controle ? "4px 5px" : "8px 5px", border: "1px solid #8A958C" }; // rien à écrire à la main sur la fiche de contrôle : lignes serrées, moins de papier
       return (
         <div>
-          {ficheComplete && <style>{`@media print { @page { size: A4 landscape; } }`}</style>}
+          <style>{`@media print { @page { size: A4 landscape; } }`}</style>
           <Card className="no-print">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
               <Select value={saisieClasse} onChange={e => setSaisieClasse(e.target.value)}>{classes.map(c => <option key={c.id} value={c.id}>{c.nom}</option>)}</Select>
               {ficheComplete && <Select value={periodeFiche} onChange={e => setFichePeriode(e.target.value)}>{periodesClasse.map(x => <option key={x} value={x}>{x}</option>)}</Select>}
               {secondaire && <Select value={ficheParMatiere ? "1" : ""} onChange={e => setFicheParMatiere(!!e.target.value)}><option value="">Toutes les matières (paysage)</option><option value="1">Une seule matière : MCours, MCompo, MG</option></Select>}
-              {ficheComplete && <label style={{ fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={ficheAvecNotes} onChange={e => setFicheAvecNotes(e.target.checked)} /> Mettre aussi les notes déjà saisies</label>}
+              {ficheComplete && <Select aria-label="Contenu de la fiche" value={ficheAvecNotes ? "1" : ""} onChange={e => setFicheAvecNotes(!!e.target.value)}><option value="">Fiche vierge (à remplir)</option><option value="1">Avec les notes déjà saisies (contrôle)</option></Select>}
             </div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer</Btn>
               {ficheComplete
-                ? <Btn onClick={telechargerFicheExcel} style={{ background: C.sage }}><Download size={13} /> Télécharger en Excel (à remplir)</Btn>
+                ? <Btn onClick={telechargerFicheExcel} style={{ background: C.sage }}><Download size={13} /> {controle ? "Télécharger en Excel (avec les notes)" : "Télécharger en Excel (à remplir)"}</Btn>
                 : <Btn kind="ghost" onClick={() => exportCSV(`fiche-de-notes-${classeSaisie?.nom}.csv`, ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"], eleves.map((x, i) => [i + 1, `${x.prenoms} ${x.nom}`, x.matricule, x.sexe, "", "", ""]))}><Download size={13} /> Exporter vers Excel</Btn>}
+              {controle && <Btn kind="ghost" onClick={actualiser}>↻ Actualiser</Btn>}
               {ficheComplete && boutonImport}
               <Btn kind="ghost" onClick={() => { setFicheNotesView(false); setImportNotes(null); }}><X size={13} /> Fermer l'aperçu</Btn>
             </div>
-            {ficheComplete && <div style={{ fontSize: 11.5, color: C.textSoft, marginTop: 10, lineHeight: 1.5 }}>Téléchargez la fiche, remplissez les cases blanches dans Excel, enregistrez, puis importez-la ici : la classe, la période, les élèves et les matières sont reconnus automatiquement. Vous pouvez importer plusieurs fiches à la fois.</div>}
+            {controle && <div style={{ fontSize: 12.5, marginTop: 10, lineHeight: 1.6 }}>
+              <b style={{ color: totalManquantes ? C.rose : C.sage }}>{!totalCases ? "Aucune note à contrôler." : totalManquantes ? `Il manque ${totalManquantes} note(s) sur ${totalCases}.` : `Toutes les notes sont saisies (${totalCases}).`}</b>{" "}
+              <span style={{ background: JAUNE_MANQUE, border: "1px solid #8A958C", padding: "0 8px", marginLeft: 6 }}>&nbsp;</span> note pas encore saisie
+              <span style={{ color: C.rose, fontWeight: 700, marginLeft: 12 }}>Rouge</span> : note au-dessus de {baremeSaisie}
+              <div style={{ fontSize: 12, color: actu.etat === "echec" ? C.rose : C.textSoft, fontWeight: actu.etat === "echec" ? 700 : 400 }}>
+                {actu.etat === "encours" ? "Recherche des notes saisies sur les autres appareils…" : actu.etat === "echec" ? `Pas de connexion : la fiche peut manquer de notes saisies sur un autre appareil${heureActu ? ` (dernière actualisation : ${heureActu})` : ""}. Réessayez avec « Actualiser ».` : heureActu ? `À jour : ${heureActu}, y compris les notes enregistrées sur les autres appareils.` : ""}
+              </div>
+              {horsConfig > 0 && <div style={{ fontSize: 12, color: C.rose, fontWeight: 700 }}>⚠ {horsConfig} note(s) de cette classe sont rattachées à une matière ou une période retirée de la configuration : elles sont gardées dans la base mais ne s'affichent pas.</div>}
+            </div>}
+            {ficheComplete && !controle && <div style={{ fontSize: 11.5, color: C.textSoft, marginTop: 10, lineHeight: 1.5 }}>Téléchargez la fiche, remplissez les cases blanches dans Excel, enregistrez, puis importez-la ici : la classe, la période, les élèves et les matières sont reconnus automatiquement. Vous pouvez importer plusieurs fiches à la fois.</div>}
           </Card>
           {panneauImport}
           <Card className="print-area" style={{ background: "#fff" }}>
-            <EnTeteDoc config={config} titre="Fiche de notes" />
+            <EnTeteDoc config={config} titre={controle ? "Fiche de contrôle des notes" : "Fiche de notes"} />
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 10, fontWeight: 700 }}>
               <div>Classe : {classeSaisie?.nom}</div>
               {ficheComplete ? <><div>Période : {periodeFiche || "…………………………"}</div><div>{cycleSaisie === "primaire" ? "Note de composition" : "Notes"} sur {baremeSaisie}</div></> : <div>Matière : ……………………………………………………</div>}
@@ -2681,14 +2761,19 @@ export default function App() {
                     <td style={{ ...tdF, textAlign: "center" }}>{i + 1}</td>
                     <td style={{ ...tdF, fontWeight: 600, whiteSpace: ficheComplete ? "nowrap" : "normal" }}>{x.prenoms} {x.nom}</td>
                     <td className="f-mono" style={{ ...tdF, textAlign: "center", fontSize: 11, whiteSpace: "nowrap" }}>{x.matricule}</td>
-                    {ficheComplete ? matieres.map(m => <td key={m.id} className="f-mono" style={{ ...tdF, textAlign: "center", fontWeight: 600, background: "#fff" }}>{ficheAvecNotes ? (noteA(x.id, m.id, periodeFiche) ?? "") : ""}</td>)
+                    {controle ? matieres.map(m => { const v = noteA(x.id, m.id, periodeFiche); return <td key={m.id} className="f-mono" style={{ ...tdF, textAlign: "center", fontWeight: 600, background: manque(x.id, m.id) ? JAUNE_MANQUE : "#fff", color: Number(v) > baremeSaisie ? C.rose : C.text }}>{v ?? ""}</td>; })
+                      : ficheComplete ? matieres.map(m => <td key={m.id} style={{ ...tdF, background: "#fff" }}></td>)
                       : <><td style={{ ...tdF, textAlign: "center" }}>{x.sexe}</td><td style={tdF}></td><td style={tdF}></td><td style={tdF}></td></>}
                   </tr>
                 ))}
+                {controle && totalCases > 0 && <tr className="insecable" style={{ background: C.sageSoft, fontWeight: 700 }}>
+                  <td style={{ ...tdF, textAlign: "right" }} colSpan={3}>Notes manquantes</td>
+                  {matieres.map((m, i) => <td key={m.id} className="f-mono" style={{ ...tdF, textAlign: "center", color: manquantes[i] ? C.rose : C.sage }}>{manquantes[i]}</td>)}
+                </tr>}
                 {!eleves.length && <tr><td style={{ textAlign: "center", color: C.textSoft, padding: 10, border: `1px solid ${C.line}` }} colSpan={ficheComplete ? 3 + Math.max(matieres.length, 1) : 7}>Aucun élève dans cette classe.</td></tr>}
               </tbody>
             </table>
-            <div className="insecable" style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 11.5, fontWeight: 700 }}><span>Effectif : {eleves.length} élève(s)</span><span>Nom et signature de l'enseignant(e) : ……………………………………</span></div>
+            <div className="insecable" style={{ display: "flex", justifyContent: "space-between", marginTop: 14, fontSize: 11.5, fontWeight: 700 }}><span>Effectif : {eleves.length} élève(s)</span>{controle && <span>Notes saisies : {totalCases - totalManquantes} / {totalCases}{heureActu ? ` — situation du ${heureActu}` : ""}</span>}<span>{controle ? "Contrôlé par (nom et signature)" : "Nom et signature de l'enseignant(e)"} : ……………………………………</span></div>
           </Card>
         </div>
       );
@@ -2707,7 +2792,8 @@ export default function App() {
               ["Nom", "Matricule", ...matieres.flatMap(m => periodesClasse.map(p => `${m.nom} — ${p}`))],
               eleves.map(s => [`${s.prenoms} ${s.nom}`, s.matricule, ...matieres.flatMap(m => periodesClasse.map(p => noteA(s.id, m.id, p) ?? ""))])
             )}><Download size={13} /> Exporter tout le tableau</Btn>
-            <Btn onClick={() => { setFicheNotesView(true); setDernierImport(null); }}><Printer size={13} /> Fiche de notes (imprimer ou Excel)</Btn>
+            <Btn onClick={() => { setFicheAvecNotes(false); setFicheNotesView(true); setDernierImport(null); }}><Printer size={13} /> Fiche de notes (imprimer ou Excel)</Btn>
+            <Btn onClick={() => { derniereActu.current = 0; setFicheAvecNotes(true); setFicheParMatiere(false); setFicheNotesView(true); setDernierImport(null); }} style={{ background: C.sage }}><Printer size={13} /> Contrôler les notes saisies</Btn>
             {boutonImport}
           </div>
         </div>
