@@ -498,6 +498,14 @@ function BlocSauvegarde({ etat, onTelecharger, onRestaurer, onAlleger }) {
 }
 
 /* ================= Mot de passe de la comptabilité : seule une empreinte est gardée dans la base, jamais le mot de passe ================= */
+/* Bulletins : à partir de quel versement un élève est « en règle » (réglable dans Comptabilité → Paramètres). v = versé, a = frais attendus pour l'année. */
+const SEUILS_BULLETIN = {
+  plus15: { texte: "plus de 1/5 des frais", ok: (v, a) => v * 5 > a }, // règle de l'école depuis le 29/12/2026
+  plus13: { texte: "plus de 1/3 des frais", ok: (v, a) => v * 3 > a },
+  "13": { texte: "au moins 1/3 des frais", ok: (v, a) => v >= Math.floor(a / 3) },
+  "23": { texte: "au moins 2/3 des frais", ok: (v, a) => v >= Math.floor(a * 2 / 3) },
+  "100": { texte: "la totalité des frais", ok: (v, a) => v >= a },
+};
 const JAUNE_MANQUE = "#FFF3B8"; // fiche de contrôle : note pas encore saisie
 const MDP_CONNU = "compta2026"; // ancien mot de passe d'origine : il a été public, l'application oblige à le remplacer
 const chiffrementPossible = () => typeof crypto !== "undefined" && !!crypto.subtle;
@@ -1233,9 +1241,16 @@ export default function App() {
   /* Va chercher ce que les AUTRES postes ont enregistré, sans rien perdre d'ici (même fusion que pour l'enregistrement).
      On demande d'abord seulement la date de la base : les données ne sont téléchargées que si elles ont changé. */
   const [actu, setActu] = useState({ etat: "", le: null }); const derniereActu = useRef(0);
-  const actualiser = async () => {
-    if (!baseSync.current || conflit || actu.etat === "encours") return;
-    derniereActu.current = Date.now(); setActu(a => ({ ...a, etat: "encours" }));
+  const actuEnCours = useRef(null);
+  // silencieux = vérification automatique en arrière-plan : n'affiche rien pendant la recherche. Répond true si l'écran est à jour.
+  const actualiser = async (silencieux = false) => {
+    if (actuEnCours.current) { if (silencieux) return false; await actuEnCours.current; } // une vérification en cours a pu commencer avant le paiement : on refait
+    if (!baseSync.current || conflit) return false;
+    const travail = faireActualisation(silencieux); actuEnCours.current = travail;
+    try { return await travail; } finally { if (actuEnCours.current === travail) actuEnCours.current = null; }
+  };
+  const faireActualisation = async (silencieux) => {
+    derniereActu.current = Date.now(); if (!silencieux) setActu(a => ({ ...a, etat: "encours" }));
     const lire = async (champs) => { const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 90000); try { return await supabase.from("app_state").select(champs).eq("id", "main").abortSignal(ctrl.signal).maybeSingle(); } finally { clearTimeout(t); } };
     const libre = async () => { for (let i = 0; i < 600 && saveEnCours.current; i++) await new Promise(ok => setTimeout(ok, 200)); return !saveEnCours.current; };
     let ok = false;
@@ -1252,8 +1267,8 @@ export default function App() {
         else if (mien) { envoyerRef.current(); ok = true; }     // notre propre envoi dont la réponse s'était perdue
         else {
           const local = etatRef.current; const f = fusionnerEtats(local, ligne.data, baseSync.current);
-          if (f.conflit) envoyerRef.current(); // même case changée des deux côtés : la procédure d'enregistrement prévient et protège
-          else {
+          if (f.conflit) { envoyerRef.current(); throw new Error("conflit"); } // même case changée des deux côtés : la procédure d'enregistrement prévient et protège
+          {
             const b = {}; CLES_DONNEES.forEach(k => { if (ligne.data[k] !== undefined) b[k] = canon(ligne.data[k]); });
             flushSync(() => { f.adoptes.forEach(k => setters[k](f.fusion[k])); });
             baseSync.current = b; versionServeur.current = ligne.updated_at; ok = true;
@@ -1261,7 +1276,9 @@ export default function App() {
         }
       }
     } catch (e) { ok = false; }
-    setActu(a => ok ? { etat: "ok", le: new Date() } : { ...a, etat: "echec" });
+    // En arrière-plan, on ne redessine l'écran que si l'heure affichée (à la minute) ou l'état change.
+    setActu(a => { const le = new Date(); if (!ok) return a.etat === "echec" ? a : { ...a, etat: "echec" }; return silencieux && a.etat === "ok" && a.le && Math.floor(a.le / 60000) === Math.floor(le / 60000) ? a : { etat: "ok", le }; });
+    return ok;
   };
   const actualiserRef = useRef(null); actualiserRef.current = actualiser;
 
@@ -1319,7 +1336,15 @@ export default function App() {
   const [bulTrimestre, setBulTrimestre] = useState("Trimestre 1");
   const [bulEleve, setBulEleve] = useState("");
   const [matiereForm, setMatiereForm] = useState(null);
-  const [printAllView, setPrintAllView] = useState(false);
+  const [printAllView, setPrintAllView] = useState("");        // "" | "regle" | "attente" | "tout" : bulletins affichés pour l'impression
+  const [verifPaie, setVerifPaie] = useState(false);
+  // Menu Bulletin ouvert : on regarde toutes les 10 secondes si un autre poste a enregistré (paiement…). Seule la date est demandée tant que rien n'a changé.
+  useEffect(() => {
+    if (!dataLoaded || menu !== "bulletin") return;
+    const voir = () => { if (!document.hidden) actualiserRef.current(true); };
+    voir(); const t = setInterval(voir, 10000); document.addEventListener("visibilitychange", voir);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", voir); };
+  }, [dataLoaded, menu]);
   const [listeAnnuelleView, setListeAnnuelleView] = useState(false);
 
   /* ---- Saisie de notes ---- */
@@ -1393,6 +1418,25 @@ export default function App() {
   const estBoursier = (s) => s?.montantPersonnalise !== undefined && s?.montantPersonnalise !== null && s?.montantPersonnalise !== "";
   // Éligible aux listes (saisie de notes, bulletin, liste de classe) : au moins un versement, ou boursier, ou case secrète (excluStats)
   const eligiblePourListes = (s) => indexPaiements(paiements).has(s.id) || estBoursier(s) || !!s?.excluStats;
+  // En règle pour les bulletins : calculé en direct à partir des paiements, rien n'est mémorisé sur l'élève. Un boursier est jugé sur SON montant (0 = toujours en règle).
+  // Les exceptions (excluStats) et les niveaux sans frais configurés ne sont jamais mis à part.
+  const seuilBulletin = SEUILS_BULLETIN[config.regleBulletin] || SEUILS_BULLETIN.plus15;
+  const enRegle = (s) => { if (!s || s.excluStats) return true; const a = studentAttendu(s); return !(a > 0) || seuilBulletin.ok(studentPaid(s.id), a); };
+  const enRegleRef = useRef(null); enRegleRef.current = (id) => enRegle(students.find(x => x.id === id));
+  // Avant d'imprimer des bulletins : on va chercher les tout derniers paiements enregistrés sur les autres ordinateurs.
+  const verifierPaiements = async () => {
+    if (verifPaie) return false;
+    setVerifPaie(true);
+    const ok = await Promise.race([actualiserRef.current(), new Promise(z => setTimeout(() => z(false), 15000))]);
+    setVerifPaie(false);
+    return !!ok || window.confirm("Impossible de vérifier les derniers paiements (connexion absente ou trop lente).\n\nUn parent a peut-être payé il y a quelques instants. Imprimer quand même avec la situation affichée ?");
+  };
+  const imprimerCategorie = async () => { if (await verifierPaiements()) setTimeout(() => window.print(), 150); };
+  const imprimerUnBulletin = async (id) => {
+    if (!(await verifierPaiements())) return;
+    if (!enRegleRef.current(id) && !window.confirm(`Cet élève n'est pas encore en règle (il faut ${seuilBulletin.texte}).\n\nImprimer quand même son bulletin ?`)) return;
+    setPrintAllView(""); setBulEleve(id); setTimeout(() => window.print(), 150); // on quitte l'aperçu de la classe, sinon tous les bulletins sortiraient
+  };
   const totalEntrees = paiements.reduce((s, p) => { const el = indexParId(students).get(p.studentId); return (!el || el.excluStats) ? s : s + Number(p.montant); }, 0);
   const totalDepenses = depenses.reduce((s, d) => s + Number(d.montant), 0);
   const totalPaieVersee = paieHist.reduce((s, p) => staff.some(st => st.id === p.staffId) ? s + Number(p.montant) : s, 0);
@@ -2727,7 +2771,7 @@ export default function App() {
               {ficheComplete
                 ? <Btn onClick={telechargerFicheExcel} style={{ background: C.sage }}><Download size={13} /> {controle ? "Télécharger en Excel (avec les notes)" : "Télécharger en Excel (à remplir)"}</Btn>
                 : <Btn kind="ghost" onClick={() => exportCSV(`fiche-de-notes-${classeSaisie?.nom}.csv`, ["N°", "Prénoms et Nom", "Matricule", "Sexe", "MCours", "MCompo", "MG"], eleves.map((x, i) => [i + 1, `${x.prenoms} ${x.nom}`, x.matricule, x.sexe, "", "", ""]))}><Download size={13} /> Exporter vers Excel</Btn>}
-              {controle && <Btn kind="ghost" onClick={actualiser}>↻ Actualiser</Btn>}
+              {controle && <Btn kind="ghost" onClick={() => actualiser()}>↻ Actualiser</Btn>}
               {ficheComplete && boutonImport}
               <Btn kind="ghost" onClick={() => { setFicheNotesView(false); setImportNotes(null); }}><X size={13} /> Fermer l'aperçu</Btn>
             </div>
@@ -3382,24 +3426,41 @@ export default function App() {
         </div>
 
         <div className="no-print" style={{ marginTop: 14, display: "flex", gap: 8 }}>
-          <Btn kind="ghost" onClick={() => { setBulEleve(studentId); setTimeout(() => window.print(), 50); }}><Printer size={13} /> Imprimer ce bulletin</Btn>
-          <Btn kind="brass" onClick={() => envoyerWhatsApp(eleve.telephone, `Bulletin de notes — ${config.etablissement}\nÉlève : ${eleve.prenoms} ${eleve.nom}\nClasse : ${classeEleve?.nom}\nPériode : ${estAnnuel ? "Annuel" : bulTrimestre}\nMoyenne : ${moyenne != null ? moyenne.toFixed(2) : "—"} / ${bareme}\nRang : ${rangGeneral(studentId, classeId, bulTrimestre)}\nAppréciation : ${appreciationGenerale(moyenne, bareme)}`)}>Envoyer par WhatsApp</Btn>
+          {!enRegle(eleve) && <Pill_ text="Pas encore en règle" color={C.rose} bg={C.roseSoft} />}
+          <Btn kind="ghost" onClick={() => imprimerUnBulletin(studentId)}><Printer size={13} /> Imprimer ce bulletin</Btn>
+          <Btn kind="brass" onClick={() => (enRegle(eleve) || window.confirm(`Cet élève n'est pas encore en règle (il faut ${seuilBulletin.texte}).\n\nEnvoyer quand même son bulletin ?`)) && envoyerWhatsApp(eleve.telephone, `Bulletin de notes — ${config.etablissement}\nÉlève : ${eleve.prenoms} ${eleve.nom}\nClasse : ${classeEleve?.nom}\nPériode : ${estAnnuel ? "Annuel" : bulTrimestre}\nMoyenne : ${moyenne != null ? moyenne.toFixed(2) : "—"} / ${bareme}\nRang : ${rangGeneral(studentId, classeId, bulTrimestre)}\nAppréciation : ${appreciationGenerale(moyenne, bareme)}`)}>Envoyer par WhatsApp</Btn>
         </div>
       </Card>
     );
   };
 
+  const etatPaiements = () => actu.etat === "echec" ? <b style={{ color: C.rose }}>Pas de connexion : les derniers paiements ne sont peut-être pas pris en compte.</b> : actu.le ? `Paiements à jour à ${actu.le.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.` : "";
   const renderImpressionTousBulletins = () => {
-    const eleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort(parPrenoms);
+    const attente = printAllView === "attente", tout = printAllView === "tout";
+    const classe = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort(parPrenoms);
+    const bons = attente ? [] : classe.filter(enRegle), autres = printAllView === "regle" ? [] : classe.filter(s => !enRegle(s));
+    const total = bons.length + autres.length, nomClasse = classes.find(c => c.id === bulClasse)?.nom, periode = bulTrimestre === "ANNUEL" ? "Bulletin annuel" : bulTrimestre;
+    const separation = tout && bons.length > 0 && autres.length > 0; // feuille entre les deux paquets, pour les séparer facilement après l'impression
+    const page = (contenu, cle, derniere) => <div key={cle} className="print-page" style={{ pageBreakAfter: derniere ? "auto" : "always" }}>{contenu}</div>;
     return (
       <div>
-        <div className="no-print" style={{ display: "flex", gap: 8, marginBottom: 14 }}>
-          <Btn kind="ghost" onClick={() => setPrintAllView(false)}><X size={13} /> Fermer l'aperçu</Btn>
-          <Btn onClick={() => window.print()}><Printer size={13} /> Imprimer les {eleves.length} bulletins</Btn>
+        <div className="no-print" style={{ marginBottom: 14 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <Btn kind="ghost" onClick={() => setPrintAllView("")}><X size={13} /> Fermer l'aperçu</Btn>
+            {total > 0 && <Btn onClick={imprimerCategorie} style={attente ? { background: C.rose } : undefined}><Printer size={13} /> {verifPaie ? "Vérification des derniers paiements…" : `Imprimer ${total === 1 ? "le bulletin" : `les ${total} bulletins`} — ${attente ? "PAS ENCORE en règle" : tout ? "toute la classe" : "élèves en règle"}`}</Btn>}
+          </div>
+          <div style={{ fontSize: 12, color: attente ? C.rose : C.textSoft, marginTop: 8 }}>{nomClasse} — {periode}. {tout ? `D'abord les élèves en règle (${bons.length}), puis ${separation ? "une feuille de séparation et " : ""}ceux qui n'ont pas encore payé ${seuilBulletin.texte} (${autres.length}).` : attente ? `Seulement les élèves qui n'ont pas encore payé ${seuilBulletin.texte}.` : `Seulement les élèves qui ont payé ${seuilBulletin.texte} (et les boursiers en règle).`} {etatPaiements()}</div>
         </div>
-        {eleves.map((s, i) => (
-          <div key={s.id} className="print-page" style={{ pageBreakAfter: i < eleves.length - 1 ? "always" : "auto" }}>{renderBulletinEleve(s.id)}</div>
-        ))}
+        {!total && <Card className="no-print"><div style={{ textAlign: "center", color: C.textSoft, padding: 20 }}>{attente ? "Tous les élèves de cette classe sont en règle : aucun bulletin dans cette catégorie." : tout ? "Aucun élève dans cette classe." : "Aucun élève en règle dans cette classe pour le moment."}</div></Card>}
+        {bons.map((s, i) => page(renderBulletinEleve(s.id), s.id, i === bons.length - 1 && !autres.length))}
+        {separation && page(<Card className="separation" style={{ padding: 40, background: "#fff" }}>
+          <div style={{ fontWeight: 700, fontSize: 12.5 }}>{config.etablissement}</div>
+          <div className="f-display" style={{ fontSize: 24, fontWeight: 700, textAlign: "center", margin: "36px 0 8px" }}>BULLETINS À PART</div>
+          <div style={{ textAlign: "center", fontSize: 14, marginBottom: 24 }}>{nomClasse} — {periode} — {config.anneeScolaire}</div>
+          <div style={{ fontSize: 13, marginBottom: 12 }}>Les <b>{autres.length}</b> bulletin(s) qui suivent sont à garder à part :</div>
+          <div style={{ columns: autres.length > 25 ? 2 : 1, fontSize: 12, lineHeight: 1.75 }}>{autres.map((s, i) => <div key={s.id}>{i + 1}. {s.prenoms} {s.nom} <span className="f-mono" style={{ fontSize: 10.5, color: C.textSoft }}>({s.matricule})</span></div>)}</div>
+        </Card>, "separation", false)}
+        {autres.map((s, i) => page(renderBulletinEleve(s.id), s.id, i === autres.length - 1))}
       </div>
     );
   };
@@ -3487,6 +3548,7 @@ export default function App() {
     const classeBul = classes.find(c => c.id === bulClasse);
     const periodesClasse = configNiveau(niveauBul).periodes;
     const classeEleves = students.filter(s => s.classeId === bulClasse && eligiblePourListes(s)).sort(parPrenoms);
+    const enAttente = classeEleves.filter(s => !enRegle(s));
     const classement = classementClasse(bulClasse, bulTrimestre);
 
     return (
@@ -3543,10 +3605,20 @@ export default function App() {
           <div style={{ fontSize: 10.5, color: C.textSoft, marginTop: 10 }}>Le barème, les matières/coefficients et les trimestres/semestres de chaque classe se configurent dans le menu <b>Classes</b>, bloc « Configuration pédagogique et financière par niveau ».</div>
         </Pliable>
 
-        <Pliable key="pl-classement" className="no-print" titre={`Classement — ${classes.find(c => c.id === bulClasse)?.nom || ""} (${bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})`}>
-          <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
-            <Btn onClick={() => setPrintAllView(true)}><Printer size={13} /> Imprimer tous les bulletins de la classe</Btn>
+        <Card className="no-print" style={{ marginBottom: 14 }}>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>Imprimer les bulletins — {classeBul?.nom || ""} ({bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})</div>
+          <div style={{ fontSize: 12, color: C.textSoft, marginBottom: 10, lineHeight: 1.5 }}>En règle = a payé <b>{seuilBulletin.texte}</b>. Dès qu'un paiement est enregistré à la comptabilité, l'élève change de catégorie tout seul. {etatPaiements()}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Btn onClick={() => setPrintAllView("regle")}><Printer size={13} /> Bulletins des élèves en règle ({classeEleves.length - enAttente.length})</Btn>
+            {enAttente.length > 0 && <Btn onClick={() => setPrintAllView("attente")} style={{ background: C.rose }}><Printer size={13} /> À part : pas encore en règle ({enAttente.length})</Btn>}
+            {enAttente.length > 0 && enAttente.length < classeEleves.length && <Btn kind="ghost" onClick={() => setPrintAllView("tout")}><Printer size={13} /> Toute la classe en une fois, rangée par catégorie ({classeEleves.length})</Btn>}
           </div>
+          {classeEleves.length > 0 && !enAttente.length && <div style={{ fontSize: 12, color: C.sage, fontWeight: 700, marginTop: 8 }}>Tous les élèves de cette classe sont en règle.</div>}
+          {enAttente.length > 0 && <div style={{ fontSize: 12, marginTop: 10, lineHeight: 1.6 }}><b style={{ color: C.rose }}>Pas encore en règle :</b> {enAttente.map((s, i) => <span key={s.id}>{i > 0 && ", "}{s.prenoms} {s.nom} <span className="f-mono" style={{ fontSize: 10.5, color: C.textSoft }}>({s.matricule})</span></span>)}</div>}
+          {!Number(configNiveau(niveauBul).fraisAnnuel) && <div style={{ fontSize: 12, color: C.rose, fontWeight: 700, marginTop: 8 }}>⚠ Les frais de scolarité du niveau {niveauBul} ne sont pas configurés (menu Classes) : la règle ne peut pas s'appliquer, ces élèves sont comptés en règle (sauf les boursiers, jugés sur leur propre montant).</div>}
+        </Card>
+
+        <Pliable key="pl-classement" className="no-print" titre={`Classement — ${classes.find(c => c.id === bulClasse)?.nom || ""} (${bulTrimestre === "ANNUEL" ? "Annuel" : bulTrimestre})`}>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><Th>Rang</Th><Th>Élève</Th><Th>Moyenne</Th><Th>Mention</Th></tr></thead>
             <tbody>
@@ -4172,6 +4244,17 @@ export default function App() {
             <div style={{ marginTop: 12, fontSize: 12, color: C.textSoft }}>Aperçu : <b className="f-mono" style={{ color: C.text }}>{fmt(125000)}</b></div>
           </Pliable>
         )}
+
+        {compTab === "parametres" && (() => {
+          const passes = students.filter(eligiblePourListes), nbAttente = passes.filter(s => !enRegle(s)).length;
+          return (
+          <Pliable key="pl-Seuil" titre="Bulletins : règle de paiement" style={{ maxWidth: 360, marginTop: 14 }}>
+            <div style={{ fontSize: 11.5, color: C.textSoft, marginBottom: 8, lineHeight: 1.5 }}>Dans le menu Bulletin, un élève est « en règle » s'il a payé :</div>
+            <Select aria-label="Règle de paiement des bulletins" value={SEUILS_BULLETIN[config.regleBulletin] ? config.regleBulletin : "plus15"} onChange={e => { const v = e.target.value; noter(`Règle des bulletins : ${SEUILS_BULLETIN[v].texte}`); setConfig(prev => ({ ...prev, regleBulletin: v })); }} style={{ width: "100%" }}>
+              {["plus15", "plus13", "13", "23", "100"].map(k => <option key={k} value={k}>{SEUILS_BULLETIN[k].texte}</option>)}
+            </Select>
+            <div style={{ fontSize: 11.5, marginTop: 10, lineHeight: 1.5 }}>Avec ce réglage, dans toute l'école : <b style={{ color: C.sage }}>{passes.length - nbAttente}</b> élève(s) en règle, <b style={{ color: C.rose }}>{nbAttente}</b> pas encore en règle.</div>
+          </Pliable>); })()}
 
         {compTab === "parametres" && (
           <Pliable key="pl-Connexion" titre="Mot de passe de connexion à l'application" style={{ maxWidth: 360, marginTop: 14 }}>
